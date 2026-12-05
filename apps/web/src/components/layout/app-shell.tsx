@@ -71,7 +71,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  if (loading || !user) return <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">Checking session…</div>;
+  if (loading) return <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">Checking session…</div>;
+  if (!user) return null;
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-[#213343]">
       {mobileNavOpen ? (

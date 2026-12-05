@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, ownerScope } from "../common/access-scope";
 
 @Injectable()
 export class DashboardService {
@@ -10,16 +11,17 @@ export class DashboardService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async summary(query: { period?: string; ownerId?: string; region?: string; pipeline?: string }) {
-    const cacheKey = JSON.stringify({ period: query.period ?? "current-quarter", ownerId: query.ownerId ?? "", region: query.region ?? "", pipeline: query.pipeline ?? "" });
+  async summary(query: { period?: string; ownerId?: string; region?: string; pipeline?: string }, user: AccessUser) {
+    const scopedQuery = { ...query, ownerId: ownerScope(user, query.ownerId) };
+    const cacheKey = JSON.stringify({ ...scopedQuery, roles: user.roles ?? [] });
     const cached = this.cache.get(cacheKey);
     const nowMs = Date.now();
     if (cached && cached.expiresAt > nowMs) return cached.value;
     if (cached && cached.staleUntil > nowMs) {
-      void this.refresh(cacheKey, query);
+      void this.refresh(cacheKey, scopedQuery);
       return cached.value;
     }
-    return this.refresh(cacheKey, query);
+    return this.refresh(cacheKey, scopedQuery);
   }
 
   private refresh(queryKey: string, query: { period?: string; ownerId?: string; region?: string; pipeline?: string }) {

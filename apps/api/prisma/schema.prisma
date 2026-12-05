@@ -84,7 +84,7 @@ model RolePermission {
 
 model Company {
   id                         String    @id @default(cuid())
-  accountNumber              Int       @unique
+  accountNumber              Int       @unique @default(autoincrement())
   name                       String
   industry                   String?
   website                    String?
@@ -150,6 +150,8 @@ model Company {
   @@index([ownerId])
   @@index([createdById])
   @@index([isArchived])
+  @@index([isArchived, createdAt])
+  @@index([isArchived, updatedAt])
   @@index([customerType])
   @@index([companySize])
   @@index([customerSince])
@@ -204,6 +206,8 @@ model Contact {
   @@index([lastContactedAt])
   @@index([nextFollowUpAt])
   @@index([contactSource])
+  @@index([createdAt])
+  @@index([companyId, createdAt])
   @@unique([companyId, email])
 }
 

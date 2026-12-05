@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
 
 @Injectable()
 export class TasksService {
@@ -11,32 +12,34 @@ export class TasksService {
     contact: { select: { id: true, firstName: true, lastName: true } },
   };
 
-  async list(companyId?: string, contactId?: string) {
+  async list(companyId?: string, contactId?: string, user?: AccessUser) {
     return this.prisma.task.findMany({
-      where: { companyId: companyId || undefined, contactId: contactId || undefined },
+      where: { companyId: companyId || undefined, contactId: contactId || undefined, assigneeId: user ? ownerScope(user) : undefined },
       include: this.include,
       orderBy: [{ status: "asc" }, { dueAt: "asc" }, { createdAt: "desc" }],
     });
   }
 
-  async create(body: Record<string, unknown>) {
-    const data = await this.data(body);
+  async create(body: Record<string, unknown>, user: AccessUser) {
+    const data = await this.data({ ...body, ...(isAdmin(user) ? {} : { assigneeId: user.sub }) });
     const task = await this.prisma.task.create({ data: data as any, include: this.include });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task created: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
   }
 
-  async update(id: string, body: Record<string, unknown>) {
-    const existing = await this.prisma.task.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException("Task not found");
+  async update(id: string, body: Record<string, unknown>, user: AccessUser) {
+    const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true } });
+    if (!existing || !canAccessOwner(user, existing.assigneeId)) throw new NotFoundException("Task not found");
+    if (!isAdmin(user)) body = { ...body, assigneeId: user.sub };
     const data = await this.data(body, true);
     const task = await this.prisma.task.update({ where: { id }, data: data as any, include: this.include });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task updated: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
   }
 
-  async remove(id: string) {
-    await this.prisma.task.findUniqueOrThrow({ where: { id } });
+  async remove(id: string, user: AccessUser) {
+    const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true } });
+    if (!existing || !canAccessOwner(user, existing.assigneeId)) throw new NotFoundException("Task not found");
     return this.prisma.task.delete({ where: { id } });
   }
 

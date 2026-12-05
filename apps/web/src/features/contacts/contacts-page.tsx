@@ -38,6 +38,7 @@ import { SortMenu, type SortDirection } from '@/components/ui/sort-menu';
 import { sortRecords } from '@/components/ui/sort-records';
 import { ContactCreateForm } from '@/features/contacts/contact-create-form';
 import { ContactEditForm } from '@/features/contacts/contact-edit-form';
+import { ListLoadingSkeleton } from '@/components/ui/loading-skeleton';
 
 type ContactRecord = {
   id: string;
@@ -124,11 +125,11 @@ export function ContactsPage() {
   );
   const [actionError, setActionError] = useState('');
   const [actionContactId, setActionContactId] = useState<string | null>(null);
-  const loadContacts = useCallback(async (showLoading = true) => {
+  const loadContacts = useCallback(async (showLoading = true, signal?: AbortSignal) => {
     if (showLoading) setLoading(true);
     setError('');
     try {
-      const response = await fetch(`${API_URL}/contacts`);
+      const response = await fetch(`${API_URL}/contacts?page=1&limit=100`, { headers: createHeaders(createIdempotencyKey()), signal });
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error('Unable to load contacts');
       const value = payload as {
@@ -145,15 +146,18 @@ export function ContactsPage() {
               : [],
       );
     } catch (caught) {
+      if (caught instanceof DOMException && caught.name === 'AbortError') return;
       setError(
         caught instanceof Error ? caught.message : 'Unable to load contacts',
       );
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
   useEffect(() => {
-    void loadContacts();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void loadContacts(true, controller.signal), 150);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [loadContacts]);
   useEffect(() => {
     const closeMenu = (event: MouseEvent) => {
@@ -171,6 +175,7 @@ export function ContactsPage() {
     try {
       const response = await fetch(`${API_URL}/contacts/${contact.id}`, {
         method: 'DELETE',
+        headers: createHeaders(createIdempotencyKey()),
       });
       if (!response.ok) throw new Error('Unable to delete contact');
       setContacts((current) => current.filter((item) => item.id !== contact.id));
@@ -192,7 +197,7 @@ export function ContactsPage() {
     try {
       const response = await fetch(`${API_URL}/contacts/${contact.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: createHeaders(createIdempotencyKey()),
         body: JSON.stringify(values),
       });
       if (!response.ok) throw new Error('Unable to update contact');
@@ -261,7 +266,7 @@ export function ContactsPage() {
             setSearch={setSearch}
             activeView="board"
           />
-          <SharedContactBoard
+          {loading ? <ListLoadingSkeleton rows={6} /> : <SharedContactBoard
             records={contacts}
             key={addStage || 'none'}
             initialAddStage={addStage}
@@ -269,7 +274,7 @@ export function ContactsPage() {
             onCreated={() => void loadContacts(false)}
             onEdit={(id) => { const contact = contacts.find((item) => item.id === id); if (contact) setEditingContact(contact); }}
             onDelete={(id) => { const contact = contacts.find((item) => item.id === id); if (contact) void deleteContact(contact); }}
-          />
+          />}
           {editingContact ? <ContactEditForm
             contact={editingContact}
             onCancel={() => setEditingContact(null)}
@@ -337,9 +342,7 @@ export function ContactsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-[#516f90]">
-                    Loading contacts...
-                  </td>
+                  <td colSpan={10} className="p-0"><ListLoadingSkeleton rows={5} /></td>
                 </tr>
               ) : error ? (
                 <tr>

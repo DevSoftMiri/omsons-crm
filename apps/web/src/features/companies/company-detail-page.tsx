@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { industryOptions } from "./company-industries";
+import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { MeetingModal, type Meeting } from "../meetings/meetings-page";
 import {
   Bot,
@@ -119,7 +120,8 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     if (!loaded.id && !loaded.name) throw new Error("Account response was invalid");
     const resolvedCompanyId = String(loaded.id ?? companyId);
     const nestedDeals = Array.isArray(loaded.deals) ? loaded.deals : [];
-    setCompany({ ...loaded, contacts: Array.isArray(loaded.contacts) ? loaded.contacts : [], deals: nestedDeals, regions: Array.isArray(loaded.regions) ? loaded.regions : [], subCompanies: Array.isArray(loaded.subCompanies) ? loaded.subCompanies : [], id: resolvedCompanyId, name: loaded.name ?? "Account", parentCompanyId: loaded.parentCompanyId ?? null } as CompanyRecord);
+    const safeName = typeof loaded.name === "string" && loaded.name.trim() ? loaded.name.trim() : `Account ${loaded.accountNumber ?? resolvedCompanyId.slice(-6)}`;
+    setCompany({ ...loaded, contacts: Array.isArray(loaded.contacts) ? loaded.contacts : [], deals: nestedDeals, regions: Array.isArray(loaded.regions) ? loaded.regions : [], subCompanies: Array.isArray(loaded.subCompanies) ? loaded.subCompanies : [], id: resolvedCompanyId, name: safeName, parentCompanyId: loaded.parentCompanyId ?? null } as CompanyRecord);
     if (activeTab !== "Activities") {
       setDealsLoading(false);
       setMeetingsLoading(false);
@@ -285,7 +287,7 @@ function CompanyHierarchy({ company, companies, newRegion, selectedSubCompany, s
     await fetch(`${API_URL}/companies/${company.id}/sub-companies/${id}`, { method: "DELETE" });
     await onRefresh();
   };
-  if (!company) return <PlaceholderTab title={error || "Loading account hierarchy"} />;
+  if (!company) return error ? <PlaceholderTab title={error} /> : <DetailLoadingSkeleton label="Loading account" />;
   const options = companies.filter((item) => item.id !== company.id && !item.parentCompanyId);
   return <div className="space-y-4 rounded-xl border border-[#dbe4ed] bg-white p-5">
     <div><h2 className="text-lg font-bold text-[#213343]">Company hierarchy</h2><p className="text-sm text-[#516f90]">Manage direct sub-units without rolling up their records.</p></div>

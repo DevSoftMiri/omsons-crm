@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
 
 const select = {
   id: true, name: true, activityAt: true, ownerId: true, type: true, outcome: true,
@@ -14,7 +15,7 @@ const select = {
 export class MeetingsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: Record<string, string>) {
+  async list(query: Record<string, string>, user: AccessUser) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
     const search = query.search?.trim();
@@ -22,7 +23,7 @@ export class MeetingsService {
     const sortBy = allowedSorts.includes(query.sortBy) ? query.sortBy : "activityAt";
     const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
     const where: any = {
-      ownerId: query.ownerId || undefined,
+      ownerId: ownerScope(user, query.ownerId),
       companyId: query.companyId || undefined,
       type: query.type || undefined,
       outcome: query.outcome || undefined,
@@ -42,29 +43,32 @@ export class MeetingsService {
     return { data, page, limit, total };
   }
 
-  async create(body: Record<string, unknown>) {
-    const meeting = await this.prisma.meeting.create({ data: await this.data(body) as any, select });
+  async create(body: Record<string, unknown>, user: AccessUser) {
+    const meeting = await this.prisma.meeting.create({ data: await this.data({ ...body, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }) as any, select });
     if (meeting.contactId) await this.prisma.activity.create({ data: { type: "MEETING", subject: `Meeting created: ${meeting.name}`, body: meeting.location || null, contactId: meeting.contactId, userId: meeting.ownerId || null } });
     return meeting;
   }
 
-  async update(id: string, body: Record<string, unknown>) {
-    if (!(await this.prisma.meeting.findUnique({ where: { id } }))) throw new NotFoundException("Meeting not found");
+  async update(id: string, body: Record<string, unknown>, user: AccessUser) {
+    const existing = await this.prisma.meeting.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Meeting not found");
+    if (!isAdmin(user)) body = { ...body, ownerId: user.sub };
     const meeting = await this.prisma.meeting.update({ where: { id }, data: await this.data(body, true) as any, select });
     if (meeting.contactId) await this.prisma.activity.create({ data: { type: "MEETING", subject: `Meeting updated: ${meeting.name}`, body: meeting.location || null, contactId: meeting.contactId, userId: meeting.ownerId || null } });
     return meeting;
   }
 
-  async remove(id: string) {
-    if (!(await this.prisma.meeting.findUnique({ where: { id } }))) throw new NotFoundException("Meeting not found");
+  async remove(id: string, user: AccessUser) {
+    const existing = await this.prisma.meeting.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Meeting not found");
     return this.prisma.meeting.delete({ where: { id }, select: { id: true } });
   }
 
-  async importRecords(records: Array<Record<string, unknown>>) {
+  async importRecords(records: Array<Record<string, unknown>>, user: AccessUser) {
     const created: unknown[] = [];
     const errors: Array<{ index: number; error: string }> = [];
     for (const [index, record] of records.entries()) {
-      try { created.push(await this.create(record)); } catch (error) { errors.push({ index, error: error instanceof Error ? error.message : "Invalid meeting" }); }
+      try { created.push(await this.create(record, user)); } catch (error) { errors.push({ index, error: error instanceof Error ? error.message : "Invalid meeting" }); }
     }
     return { imported: created.length, failed: errors.length, errors, data: created };
   }

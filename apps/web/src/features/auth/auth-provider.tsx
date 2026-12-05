@@ -9,7 +9,7 @@ const SESSION_USER_KEY = "omsons_session_user";
 const GET_CACHE_TTL_MS = 5000;
 const getCache = new Map<string, { expiresAt: number; body: string; status: number; statusText: string }>();
 const responseFromCache = (entry: { body: string; status: number; statusText: string }) => new Response(entry.body, { status: entry.status, statusText: entry.statusText, headers: { "Content-Type": "application/json" } });
-const requestWithTimeout = async (url: string, init: RequestInit = {}, timeoutMs = 5000) => {
+const requestWithTimeout = async (url: string, init: RequestInit = {}, timeoutMs = 3000) => {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try { return await fetch(url, { ...init, signal: controller.signal }); }
@@ -81,11 +81,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       if (response.ok) {
         const nextUser = await response.json() as CurrentUser;
-        setUser(nextUser);
-        window.sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
+        if (nextUser?.id) {
+          setUser(nextUser);
+          window.sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
+        } else {
+          setUser(null);
+          window.sessionStorage.removeItem(SESSION_USER_KEY);
+          if (window.location.pathname !== "/") window.location.assign("/");
+        }
       } else if (response.status === 401) {
         setUser(null);
         window.sessionStorage.removeItem(SESSION_USER_KEY);
+        if (window.location.pathname !== "/") window.location.assign("/");
       }
     };
     loadSession()

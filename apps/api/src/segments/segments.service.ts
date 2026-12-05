@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, canAccessOwner, isAdmin } from "../common/access-scope";
 
 type ObjectType = "COMPANY" | "CONTACT" | "DEAL";
 type Rule = { property: string; operator: string; value?: unknown };
@@ -10,28 +11,28 @@ export class SegmentsService {
   private readonly cache = new Map<string, { expires: number; value: unknown[] }>();
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: { search?: string; objectType?: string; includeDeleted?: string }) {
-    const where: any = { isDeleted: query.includeDeleted === "true" ? undefined : false, objectType: query.objectType || undefined, ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}) };
+  async list(query: { search?: string; objectType?: string; includeDeleted?: string }, user: AccessUser) {
+    const where: any = { isDeleted: query.includeDeleted === "true" ? undefined : false, objectType: query.objectType || undefined, ...(isAdmin(user) ? {} : { createdById: user.sub }), ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}) };
     const segments = await (this.prisma as any).segment.findMany({ where, orderBy: { updatedAt: "desc" }, include: { createdBy: { select: { id: true, name: true } } } });
-    return { data: await Promise.all(segments.map(async (segment: any) => ({ ...segment, size: (await this.count(segment.id)).count }))), total: segments.length };
+    return { data: await Promise.all(segments.map(async (segment: any) => ({ ...segment, size: (await this.count(segment.id, user)).count }))), total: segments.length };
   }
 
-  async create(body: { name: string; description?: string; objectType: ObjectType; filters?: unknown }) {
+  async create(body: { name: string; description?: string; objectType: ObjectType; filters?: unknown }, user: AccessUser) {
     this.validate(body.name, body.objectType, body.filters);
-    return (this.prisma as any).segment.create({ data: { name: body.name.trim(), description: body.description || null, objectType: body.objectType, filters: body.filters || { groups: [] } } });
+    return (this.prisma as any).segment.create({ data: { name: body.name.trim(), description: body.description || null, objectType: body.objectType, filters: body.filters || { groups: [] }, createdById: user.sub } });
   }
 
-  async get(id: string) { const segment = await (this.prisma as any).segment.findUnique({ where: { id }, include: { createdBy: { select: { id: true, name: true } } } }); if (!segment) throw new NotFoundException("Segment not found"); return { ...segment, size: (await this.count(id)).count }; }
-  async update(id: string, body: Partial<{ name: string; description: string; objectType: ObjectType; filters: unknown }>) { const existing = await this.get(id); this.validate(body.name || existing.name, body.objectType || existing.objectType, body.filters ?? existing.filters); return (this.prisma as any).segment.update({ where: { id }, data: { ...body, filters: body.filters ?? undefined } }); }
-  async remove(id: string) { await this.get(id); return (this.prisma as any).segment.update({ where: { id }, data: { isDeleted: true } }); }
-  async count(id: string) { const members = await this.evaluate(id); return { count: members.length }; }
-  async members(id: string, limit: number) { return { data: (await this.evaluate(id)).slice(0, Math.min(limit, 500)) }; }
+  async get(id: string, user: AccessUser) { const segment = await (this.prisma as any).segment.findUnique({ where: { id }, include: { createdBy: { select: { id: true, name: true } } } }); if (!segment || (!isAdmin(user) && segment.createdById !== user.sub)) throw new NotFoundException("Segment not found"); return { ...segment, size: (await this.count(id, user)).count }; }
+  async update(id: string, body: Partial<{ name: string; description: string; objectType: ObjectType; filters: unknown }>, user: AccessUser) { const existing = await this.get(id, user); this.validate(body.name || existing.name, body.objectType || existing.objectType, body.filters ?? existing.filters); return (this.prisma as any).segment.update({ where: { id }, data: { ...body, filters: body.filters ?? undefined } }); }
+  async remove(id: string, user: AccessUser) { await this.get(id, user); return (this.prisma as any).segment.update({ where: { id }, data: { isDeleted: true } }); }
+  async count(id: string, user: AccessUser) { const members = await this.evaluate(id, user); return { count: members.length }; }
+  async members(id: string, limit: number, user: AccessUser) { await this.get(id, user); return { data: (await this.evaluate(id, user)).slice(0, Math.min(limit, 500)) }; }
 
-  private async evaluate(id: string): Promise<any[]> {
+  private async evaluate(id: string, user: AccessUser): Promise<any[]> {
     const segment = await (this.prisma as any).segment.findUnique({ where: { id } }); if (!segment) throw new NotFoundException("Segment not found");
     const cached = this.cache.get(id); if (cached && cached.expires > Date.now()) return cached.value;
     const db = this.prisma as any; const include = segment.objectType === "COMPANY" ? { owner: { select: { id: true, name: true } }, contacts: true, deals: true } : segment.objectType === "CONTACT" ? { owner: { select: { id: true, name: true } }, company: true, activities: true } : { owner: { select: { id: true, name: true } }, company: true, contact: true };
-    const rows = await db[segment.objectType.toLowerCase()].findMany({ where: { isArchived: segment.objectType === "COMPANY" ? false : undefined }, include });
+    const rows = await db[segment.objectType.toLowerCase()].findMany({ where: { isArchived: segment.objectType === "COMPANY" ? false : undefined, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }, include });
     const definition = (segment.filters || {}) as Definition; const result = rows.filter((row: any) => (definition.groups || []).every((group) => { const rules = group.rules || []; return rules.length === 0 || rules.some((rule) => this.matches(row, rule, segment.objectType)); }));
     this.cache.set(id, { expires: Date.now() + 10000, value: result }); return result;
   }

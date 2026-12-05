@@ -1013,12 +1013,6 @@ function CreateDealModal({
             )}
             {field('Close date', <input className={input} type="date" />)}
             {field(
-              'Lead owner',
-              <select className={input}>
-                <option>Soft Dev</option>
-              </select>,
-            )}
-            {field(
               'Lead type',
               <select className={input}>
                 <option>Select deal type</option>
@@ -1517,6 +1511,8 @@ function DealsBoard({
                       companyName={deal.company?.name ?? '--'}
                       name={deal.name}
                       amount={deal.amount}
+                      createdAt={deal.createdAt}
+                      closeDate={deal.closeDate}
                       onCreateTask={onCreateTask}
                       onCreateNote={onCreateNote}
                       onDragStart={(event) => {
@@ -2020,6 +2016,8 @@ function DealCard({
   companyName,
   name,
   amount,
+  createdAt,
+  closeDate,
   onDragStart,
   onCreateTask,
   onCreateNote,
@@ -2027,11 +2025,19 @@ function DealCard({
   companyName: string;
   name: string;
   amount?: number | null;
+  createdAt?: string | null;
+  closeDate?: string | null;
   onDragStart: (event: React.DragEvent<HTMLElement>) => void;
   onCreateTask: () => void;
   onCreateNote: () => void;
 }) {
   const [activityOpen, setActivityOpen] = useState(false);
+  const formatDate = (value?: string | null) =>
+    value && !Number.isNaN(new Date(value).getTime())
+      ? new Date(value).toLocaleDateString('en-IN')
+      : '—';
+  const createdDate = formatDate(createdAt);
+  const closingDate = formatDate(closeDate);
   return (
     <article
       className="group relative mt-2 cursor-grab rounded-xl border-2 border-[#4da3ff] bg-[#e8f6ff] p-2.5 text-xs text-[#213343] shadow-sm transition hover:border-[#1683ff] active:cursor-grabbing [&>p:nth-of-type(n+2)]:hidden"
@@ -2050,16 +2056,16 @@ function DealCard({
       >
         {name}
       </p>
-      <DealFieldTooltip label="Create Date: 10/16/2026 10:09 AM GMT+5:30">
+      <DealFieldTooltip label={`Create Date: ${createdDate}`}>
         <p className="mt-3 flex items-center gap-2">
           <CalendarDays className="h-4 w-4" aria-hidden="true" />
-          10/16/2026
+          {createdDate}
         </p>
       </DealFieldTooltip>
-      <DealFieldTooltip label="Close Date: 10/31/2026 10:09 AM GMT+5:30">
+      <DealFieldTooltip label={`Close Date: ${closingDate}`}>
         <p className="mt-2 flex items-center gap-2">
           <CalendarCheck className="h-4 w-4" aria-hidden="true" />
-          10/31/2026
+          {closingDate}
         </p>
       </DealFieldTooltip>
       <DealFieldTooltip

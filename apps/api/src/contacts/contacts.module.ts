@@ -1,20 +1,23 @@
 import { Body, ConflictException, Controller, Delete, Get, Module, NotFoundException, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { JwtModule } from "@nestjs/jwt";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { PrismaModule } from "../prisma/prisma.module";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
 
 @Controller("contacts")
 class ContactsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async list(@Query("search") search = "", @Query("companyId") companyId = "") {
+  async list(@Query("search") search = "", @Query("companyId") companyId = "", @Query("page") pageQuery = "1", @Query("limit") limitQuery = "25", @CurrentUser() user: AccessUser) {
     const value = search.trim();
-    return this.prisma.contact.findMany({
-      where: {
-        ...(companyId ? { companyId } : {}),
+    const page = Math.max(1, Number.parseInt(pageQuery, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(limitQuery, 10) || 25));
+    const where: Prisma.ContactWhereInput = {
+      ...(companyId ? { companyId } : {}), ownerId: ownerScope(user),
         ...(value
         ? {
             OR: [
@@ -24,7 +27,10 @@ class ContactsController {
             ],
           }
         : {}),
-      },
+      };
+    const [data, total] = await Promise.all([
+      this.prisma.contact.findMany({
+      where,
       select: {
         id: true,
         firstName: true,
@@ -41,12 +47,17 @@ class ContactsController {
         owner: { select: { id: true, name: true } },
         company: { select: { id: true, name: true } },
       },
-      orderBy: { createdAt: "desc" },
-    });
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * limit,
+      take: limit,
+      }),
+      this.prisma.contact.count({ where }),
+    ]);
+    return { data, page, limit, total, totalPages: Math.ceil(total / limit) };
   }
 
   @Get(":id")
-  async findOne(@Param("id") id: string) {
+  async findOne(@Param("id") id: string, @CurrentUser() user: AccessUser) {
     const contact = await this.prisma.contact.findUnique({
       where: { id },
       select: {
@@ -71,7 +82,7 @@ class ContactsController {
         },
       },
     });
-    if (!contact) throw new NotFoundException("Contact not found");
+    if (!contact || !canAccessOwner(user, contact.owner?.id)) throw new NotFoundException("Contact not found");
     const safeQuery = async <T>(query: Promise<T>, fallback: T) => query.catch(() => fallback);
     const [notes, meetings, tasks] = await Promise.all([
       safeQuery(this.prisma.note.findMany({ where: { contactId: id }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, title: true, body: true, createdAt: true, updatedAt: true, author: { select: { id: true, name: true } } } }), []),
@@ -83,27 +94,30 @@ class ContactsController {
 
   @Post(":id/activities")
   @UseGuards(JwtAuthGuard)
-  async createActivity(@Param("id") id: string, @Body() body: Record<string, unknown>, @CurrentUser() user?: { sub: string }) {
-    await this.prisma.contact.findUniqueOrThrow({ where: { id }, select: { id: true } });
+  async createActivity(@Param("id") id: string, @Body() body: Record<string, unknown>, @CurrentUser() user: AccessUser) {
+    const contact = await this.prisma.contact.findUnique({ where: { id }, select: { id: true, ownerId: true } });
+    if (!contact || !canAccessOwner(user, contact.ownerId)) throw new NotFoundException("Contact not found");
     const type = String(body.type ?? "").toUpperCase();
     if (!["NOTE", "CALL", "EMAIL"].includes(type)) throw new ConflictException("Activity type must be NOTE, CALL, or EMAIL");
     const subject = String(body.subject ?? "").trim();
     if (!subject) throw new ConflictException("Activity subject is required");
     return this.prisma.activity.create({
-      data: { type: type as "NOTE" | "CALL" | "EMAIL", subject, body: String(body.body ?? "").trim() || null, contactId: id, userId: user?.sub ?? null },
+      data: { type: type as "NOTE" | "CALL" | "EMAIL", subject, body: String(body.body ?? "").trim() || null, contactId: id, userId: user.sub },
       include: { user: { select: { id: true, name: true } } },
     });
   }
 
   @Delete(":id")
-  async remove(@Param("id") id: string) {
-    await this.prisma.contact.findUniqueOrThrow({ where: { id }, select: { id: true } });
+  async remove(@Param("id") id: string, @CurrentUser() user: AccessUser) {
+    const contact = await this.prisma.contact.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!contact || !canAccessOwner(user, contact.ownerId)) throw new NotFoundException("Contact not found");
     return this.prisma.contact.delete({ where: { id } });
   }
 
   @Patch(":id")
-  async update(@Param("id") id: string, @Body() body: Record<string, unknown>) {
-    await this.prisma.contact.findUniqueOrThrow({ where: { id }, select: { id: true } });
+  async update(@Param("id") id: string, @Body() body: Record<string, unknown>, @CurrentUser() user: AccessUser) {
+    const existing = await this.prisma.contact.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Contact not found");
     if (body.firstName !== undefined && !String(body.firstName ?? "").trim())
       return { statusCode: 400, message: "First name is required" };
     const data: Record<string, unknown> = {};
@@ -124,7 +138,7 @@ class ContactsController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  async create(@Body() body: Record<string, unknown>, @CurrentUser() user?: { sub: string }) {
+  async create(@Body() body: Record<string, unknown>, @CurrentUser() user: AccessUser) {
     const firstName = String(body.firstName ?? "").trim();
     if (!firstName)
       return { statusCode: 400, message: "First name is required" };
@@ -157,7 +171,7 @@ class ContactsController {
         lifecycleStage: String(body.lifecycleStage ?? "").trim() || null,
         leadStatus: String(body.leadStatus ?? "").trim() || null,
         contactSource: String(body.contactSource ?? "").trim() || null,
-        ownerId: user?.sub ?? null,
+        ownerId: user.sub,
         companyId,
       },
     });

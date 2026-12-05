@@ -7,6 +7,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { MeetingModal, type Option } from "@/features/meetings/meetings-page";
 import { TaskFormModal, type TaskFormOption } from "@/features/tasks/task-form-modal";
+import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
+import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, FileUp, Mail, MessageSquarePlus, Phone, Plus, Search, Settings, SlidersHorizontal, Target, UserRound, UsersRound } from "lucide-react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
@@ -36,17 +38,17 @@ export function ContactDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [meetingOptions, setMeetingOptions] = useState<{ users: Option[]; contacts: Option[]; deals: Option[]; companies: Option[] }>({ users: [], contacts: [], deals: [], companies: [] });
   const openMeeting = async () => {
-    const read = async (path: string) => { const response = await fetch(`${API_URL}${path}`); if (!response.ok) return []; const payload = await response.json() as { data?: Option[] }; return Array.isArray(payload) ? payload : payload.data ?? []; };
+    const read = async (path: string) => { const response = await fetch(`${API_URL}${path}`, { headers: createHeaders(createIdempotencyKey()) }); if (!response.ok) return []; const payload = await response.json() as { data?: Option[] }; return Array.isArray(payload) ? payload : payload.data ?? []; };
     const [users, contacts, deals, rawCompanies] = await Promise.all([read("/users?limit=100"), read("/contacts?limit=100"), read("/deals?limit=100"), read("/companies?limit=100")]);
     const companies = rawCompanies.map((company) => ({ ...company, owner: company.ownerName || company.owner?.name ? { name: company.ownerName || company.owner?.name || "No owner" } : null, regions: company.regions?.length ? company.regions : [company.city, company.state, company.country].filter((value): value is string => Boolean(value)) }));
     setMeetingOptions({ users, contacts, deals, companies });
     setMeetingOpen(true);
   };
-  const openTask = async () => { const response = await fetch(`${API_URL}/users?limit=200`); const payload = await response.json().catch(() => []); const users = Array.isArray(payload) ? payload : payload.data ?? []; setTaskUsers(users as TaskFormOption[]); setTaskOpen(true); };
-  useEffect(() => { const controller = new AbortController(); setLoading(true); setError(""); fetch(`${API_URL}/contacts/${encodeURIComponent(params.slug)}`, { signal: controller.signal }).then(async (response) => { if (!response.ok) throw new Error(response.status === 404 ? "Contact not found" : "Unable to load contact"); setContact(await response.json() as Contact); }).catch((caught) => { if (caught instanceof DOMException && caught.name === "AbortError") return; setError(caught instanceof Error ? caught.message : "Unable to load contact"); }).finally(() => { if (!controller.signal.aborted) setLoading(false); }); return () => controller.abort(); }, [params.slug, reloadKey]);
+  const openTask = async () => { const response = await fetch(`${API_URL}/users?limit=200`, { headers: createHeaders(createIdempotencyKey()) }); const payload = await response.json().catch(() => []); const users = Array.isArray(payload) ? payload : payload.data ?? []; setTaskUsers(users as TaskFormOption[]); setTaskOpen(true); };
+  useEffect(() => { const controller = new AbortController(); setLoading(true); setError(""); fetch(`${API_URL}/contacts/${encodeURIComponent(params.slug)}`, { headers: createHeaders(createIdempotencyKey()), signal: controller.signal }).then(async (response) => { if (!response.ok) throw new Error(response.status === 404 ? "Contact not found" : "Unable to load contact"); setContact(await response.json() as Contact); }).catch((caught) => { if (caught instanceof DOMException && caught.name === "AbortError") return; setError(caught instanceof Error ? caught.message : "Unable to load contact"); }).finally(() => { if (!controller.signal.aborted) setLoading(false); }); return () => controller.abort(); }, [params.slug, reloadKey]);
   useEffect(() => { const update = () => setCompact(window.scrollY > 48); update(); window.addEventListener("scroll", update, { passive: true }); return () => window.removeEventListener("scroll", update); }, []);
 
-  if (loading) return <AppShell><div className="mx-auto max-w-[1240px] p-8 text-center text-sm text-[#516f90]">Loading contact…</div></AppShell>;
+  if (loading) return <AppShell><div className="mx-auto max-w-[1240px] pb-6"><DetailLoadingSkeleton label="Loading contact" /></div></AppShell>;
   if (error || !contact) return <AppShell><div className="mx-auto max-w-[1240px] p-8 text-center text-sm text-red-700">{error || "Contact not found"}</div></AppShell>;
 
   return <AppShell><div className="mx-auto max-w-[1240px] pb-6"><div className="mb-3 flex items-center gap-2 px-1 text-sm text-[#516f90]"><Link className="inline-flex items-center gap-2 hover:text-[#ff5c35]" href="/contacts"><ChevronLeft className="h-4 w-4" />Contacts</Link><ChevronRight className="h-3 w-3" /><span className="font-semibold text-[#213343]">{contactName(contact)}</span></div><ContactRecordHeader contact={contact} compact={compact} onMeeting={openMeeting} onTask={openTask} />

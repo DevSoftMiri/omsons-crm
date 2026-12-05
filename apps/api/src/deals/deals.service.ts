@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
 
 @Injectable()
 export class DealsService {
@@ -9,12 +10,12 @@ export class DealsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  list(query: Record<string, string>) {
+  list(query: Record<string, string>, user: AccessUser) {
     const cacheKey = JSON.stringify({
       pipeline: query.pipeline ?? "",
       companyId: query.companyId ?? "",
       stage: query.stage ?? "",
-      ownerId: query.ownerId ?? "",
+      ownerId: ownerScope(user, query.ownerId) ?? "",
       search: query.search?.trim() ?? "",
       sortBy: query.sortBy ?? "createdAt",
       sortOrder: query.sortOrder ?? "desc",
@@ -23,7 +24,7 @@ export class DealsService {
     if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value);
     const existing = this.inFlight.get(cacheKey);
     if (existing) return existing;
-    const request = this.queryDeals(query)
+    const request = this.queryDeals(query, user)
       .then((value) => {
         this.cache.set(cacheKey, { expiresAt: Date.now() + this.cacheTtlMs, value });
         return value;
@@ -33,7 +34,7 @@ export class DealsService {
     return request;
   }
 
-  private async queryDeals(query: Record<string, string>) {
+  private async queryDeals(query: Record<string, string>, user: AccessUser) {
     const search = query.search?.trim();
     const allowedSorts = ["name", "amount", "stage", "pipeline", "closeDate", "createdAt", "updatedAt", "priority", "probability", "expectedCloseDate", "productCategory", "lastActivityAt"];
     const sortBy = allowedSorts.includes(query.sortBy) ? query.sortBy : "createdAt";
@@ -43,7 +44,7 @@ export class DealsService {
         pipeline: query.pipeline || undefined,
         companyId: query.companyId || undefined,
         stage: query.stage || undefined,
-        ownerId: query.ownerId || undefined,
+        ownerId: ownerScope(user, query.ownerId),
         OR: search ? [{ name: { contains: search, mode: "insensitive" } }, { company: { name: { contains: search, mode: "insensitive" } } }] : undefined
       },
       select: {
@@ -63,17 +64,19 @@ export class DealsService {
     this.cache.clear();
   }
 
-  async create(body: Record<string, unknown>) {
+  async create(body: Record<string, unknown>, user: AccessUser) {
     if (typeof body.name !== "string" || !body.name.trim()) throw new BadRequestException("Deal name is required");
     if (typeof body.companyId !== "string" || !body.companyId.trim()) throw new BadRequestException("Company is required");
     await this.validateCompany(body.companyId);
-    const result = await this.prisma.deal.create({ data: await this.data(body) as any, include: { owner: true, contact: true, company: true } });
+    const result = await this.prisma.deal.create({ data: await this.data({ ...body, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }) as any, include: { owner: true, contact: true, company: true } });
     this.invalidateCache();
     return result;
   }
 
-  async update(id: string, body: Record<string, unknown>) {
-    if (!(await this.prisma.deal.findUnique({ where: { id } }))) throw new NotFoundException("Deal not found");
+  async update(id: string, body: Record<string, unknown>, user: AccessUser) {
+    const existing = await this.prisma.deal.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Deal not found");
+    if (!isAdmin(user)) body = { ...body, ownerId: user.sub };
     if (body.companyId !== undefined) {
       if (typeof body.companyId !== "string" || !body.companyId.trim()) throw new BadRequestException("Company is required");
       await this.validateCompany(body.companyId);
@@ -83,7 +86,9 @@ export class DealsService {
     return result;
   }
 
-  async remove(id: string) {
+  async remove(id: string, user: AccessUser) {
+    const existing = await this.prisma.deal.findUnique({ where: { id }, select: { ownerId: true } });
+    if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Deal not found");
     const result = await this.prisma.deal.delete({ where: { id } });
     this.invalidateCache();
     return result;
