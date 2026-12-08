@@ -1,0 +1,2 @@
+Account ID,Account Name,Company Type,Industry,Market Type,Account Source,Lifecycle Stage,Company Website,Phone Number,GST Number,LinkedIn Company Page,Description,Account Owner Name,Account Owner Email,Billing Country,Billing Street,Billing City,Billing State / Province,Billing Postal Code,Shipping Same as Billing,Shipping Country,Shipping Street,Shipping City,Shipping State / Province,Shipping Postal Code,Number of Employees,Annual Revenue,Time Zone,Parent Account Name
+"=IF(B2="""","""",MAX($A$1:A1)+1)",,,,,,,,,,,,,,,,,,,,,,,,,,,
