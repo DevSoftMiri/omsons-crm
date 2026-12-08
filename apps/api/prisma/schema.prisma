@@ -13,6 +13,9 @@ model User {
   email            String     @unique
   passwordHash     String
   name             String
+  designation      String?
+  sourceStaffId    String?    @unique
+  managerId        String?
   phone            String?
   refreshTokenHash String?
   isActive         Boolean    @default(true)
@@ -32,6 +35,8 @@ model User {
   tasks            Task[]
   roles            UserRole[]
   visits           Visit[]
+  manager          User?      @relation("UserHierarchy", fields: [managerId], references: [id])
+  reports          User[]     @relation("UserHierarchy")
 
   @@index([email])
   @@index([isActive])

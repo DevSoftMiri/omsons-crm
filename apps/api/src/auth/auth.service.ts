@@ -35,13 +35,14 @@ export class AuthService {
 
   private async issueTokens(user: any) {
     const roles = user.roles.map((item: any) => item.role.name);
-    const payload = { sub: user.id, email: user.email, roles };
+    const scopeIds = await this.getScopeIds(user.id, roles);
+    const payload = { sub: user.id, email: user.email, roles, scopeIds };
     const accessToken = await this.jwt.signAsync(payload, { secret: this.config.get("JWT_ACCESS_SECRET"), expiresIn: this.config.get("JWT_ACCESS_EXPIRES_IN", "24h") });
     const refreshToken = await this.jwt.signAsync(payload, { secret: this.config.get("JWT_REFRESH_SECRET"), expiresIn: this.config.get("JWT_REFRESH_EXPIRES_IN", "24h") });
     await this.prisma.user.update({ where: { id: user.id }, data: { refreshTokenHash: await bcrypt.hash(refreshToken, 12) } });
     return {
       accessToken, refreshToken,
-      user: { id: user.id, email: user.email, name: user.name, roles }
+      user: { id: user.id, email: user.email, name: user.name, roles, designation: user.designation, scopeIds }
     };
   }
 
@@ -60,6 +61,18 @@ export class AuthService {
   async getCurrentUser(userId: string) {
     const user = await this.users.findOne(userId);
     if (!user || !user.isActive) throw new UnauthorizedException("Authentication required");
-    return { id: user.id, email: user.email, name: user.name, roles: user.roles.map((item: any) => item.role.name) };
+    const roles = user.roles.map((item: any) => item.role.name);
+    return { id: user.id, email: user.email, name: user.name, roles, designation: user.designation, scopeIds: await this.getScopeIds(user.id, roles) };
+  }
+
+  private async getScopeIds(userId: string, roles: string[]) {
+    if (roles.some((role) => role.toLowerCase() === "admin")) return [];
+    const users = await this.prisma.user.findMany({ select: { id: true, managerId: true } });
+    const children = new Map<string, string[]>();
+    for (const item of users) if (item.managerId) children.set(item.managerId, [...(children.get(item.managerId) ?? []), item.id]);
+    const result: string[] = [];
+    const queue = [...(children.get(userId) ?? [])];
+    while (queue.length) { const id = queue.shift()!; result.push(id); queue.push(...(children.get(id) ?? [])); }
+    return result;
   }
 }

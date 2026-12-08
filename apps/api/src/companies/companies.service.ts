@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CompanyDto } from "./companies.dto";
-import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 export const COMPANY_LIFECYCLE_STAGES = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"] as const;
 
@@ -73,7 +73,8 @@ export class CompaniesService {
     const sortOrder = query.sortOrder === "desc" ? "desc" : "asc";
     let advancedWhere = {};
     if (query.filters) { try { advancedWhere = this.filterWhere(JSON.parse(query.filters)); } catch (error) { if (error instanceof BadRequestException) throw error; throw new BadRequestException("Invalid filters JSON"); } }
-    const ownership = isAdmin(user) ? {} : { OR: [{ ownerId: user.sub }, { createdById: user.sub }] };
+    const ownerIds = visibleOwnerIds(user);
+    const ownership = ownerIds ? { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] } : {};
     const searchWhere = search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { website: { contains: search, mode: "insensitive" as const } }, { city: { contains: search, mode: "insensitive" as const } }, { state: { contains: search, mode: "insensitive" as const } }] } : {};
     const where = { isArchived: archived, ...(Object.keys(ownership).length && Object.keys(searchWhere).length ? { AND: [ownership, searchWhere] } : ownership), ...(query.industry ? { industry: query.industry } : {}), ...(query.country ? { country: query.country } : {}), ...(query.parentCompanyId ? { parentCompanyId: query.parentCompanyId } : {}), ...(query.region ? { regions: { has: query.region } } : {}), ...(Object.keys(ownership).length || Object.keys(searchWhere).length ? {} : searchWhere), ...advancedWhere };
     const [data, total] = await this.prisma.$transaction([this.prisma.company.findMany({
@@ -155,7 +156,8 @@ export class CompaniesService {
 
   async related(id: string, query: Record<string, string | undefined>, user: AccessUser) {
     await this.findOne(id, user); const page = Math.max(1, Number(query.page) || 1); const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
-    const ownerFilter = isAdmin(user) ? {} : { ownerId: user.sub };
+    const ownerIds = visibleOwnerIds(user);
+    const ownerFilter = ownerIds ? { ownerId: { in: ownerIds } } : {};
     const [contacts, leads, deals] = await Promise.all([
       this.prisma.contact.findMany({ where: { companyId: id, ...ownerFilter }, orderBy: { createdAt: "desc" }, skip: (page - 1) * limit, take: limit }),
       this.prisma.lead.findMany({ where: { companyId: id, ...ownerFilter }, include: { owner: true, stage: true }, orderBy: { createdAt: "desc" }, skip: (page - 1) * limit, take: limit }),
@@ -174,12 +176,14 @@ export class CompaniesService {
 
   async listContacts(companyId: string, user: AccessUser) {
     await this.findOne(companyId, user);
-    return this.prisma.contact.findMany({ where: { companyId, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }, orderBy: { createdAt: "desc" } });
+    const ownerIds = visibleOwnerIds(user);
+    return this.prisma.contact.findMany({ where: { companyId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, orderBy: { createdAt: "desc" } });
   }
 
   async linkContact(companyId: string, contactId: string, user: AccessUser) {
     await this.findOne(companyId, user);
-    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }, select: { id: true, companyId: true, email: true } });
+    const ownerIds = visibleOwnerIds(user);
+    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true, companyId: true, email: true } });
     if (!contact) throw new NotFoundException("Contact not found");
     if (contact.companyId && contact.companyId !== companyId) throw new ConflictException("This contact is already assigned to another company");
     if (contact.email && await this.prisma.contact.findFirst({ where: { companyId, email: { equals: contact.email, mode: "insensitive" }, id: { not: contactId } }, select: { id: true } })) throw new ConflictException("A contact with this email already exists for this company");
@@ -188,7 +192,8 @@ export class CompaniesService {
 
   async unlinkContact(companyId: string, contactId: string, user: AccessUser) {
     await this.findOne(companyId, user);
-    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, companyId, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }, select: { id: true } });
+    const ownerIds = visibleOwnerIds(user);
+    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, companyId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true } });
     if (!contact) throw new NotFoundException("Contact is not associated with this company");
     return this.prisma.contact.update({ where: { id: contactId }, data: { companyId: null } });
   }

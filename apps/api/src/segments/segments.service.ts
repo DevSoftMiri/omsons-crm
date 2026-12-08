@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 type ObjectType = "COMPANY" | "CONTACT" | "DEAL";
 type Rule = { property: string; operator: string; value?: unknown };
@@ -12,7 +12,8 @@ export class SegmentsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(query: { search?: string; objectType?: string; includeDeleted?: string }, user: AccessUser) {
-    const where: any = { isDeleted: query.includeDeleted === "true" ? undefined : false, objectType: query.objectType || undefined, ...(isAdmin(user) ? {} : { createdById: user.sub }), ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}) };
+    const ownerIds = visibleOwnerIds(user);
+    const where: any = { isDeleted: query.includeDeleted === "true" ? undefined : false, objectType: query.objectType || undefined, ...(ownerIds ? { createdById: { in: ownerIds } } : {}), ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}) };
     const segments = await (this.prisma as any).segment.findMany({ where, orderBy: { updatedAt: "desc" }, include: { createdBy: { select: { id: true, name: true } } } });
     return { data: await Promise.all(segments.map(async (segment: any) => ({ ...segment, size: (await this.count(segment.id, user)).count }))), total: segments.length };
   }
@@ -32,7 +33,8 @@ export class SegmentsService {
     const segment = await (this.prisma as any).segment.findUnique({ where: { id } }); if (!segment) throw new NotFoundException("Segment not found");
     const cached = this.cache.get(id); if (cached && cached.expires > Date.now()) return cached.value;
     const db = this.prisma as any; const include = segment.objectType === "COMPANY" ? { owner: { select: { id: true, name: true } }, contacts: true, deals: true } : segment.objectType === "CONTACT" ? { owner: { select: { id: true, name: true } }, company: true, activities: true } : { owner: { select: { id: true, name: true } }, company: true, contact: true };
-    const rows = await db[segment.objectType.toLowerCase()].findMany({ where: { isArchived: segment.objectType === "COMPANY" ? false : undefined, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }, include });
+    const ownerIds = visibleOwnerIds(user);
+    const rows = await db[segment.objectType.toLowerCase()].findMany({ where: { isArchived: segment.objectType === "COMPANY" ? false : undefined, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, include });
     const definition = (segment.filters || {}) as Definition; const result = rows.filter((row: any) => (definition.groups || []).every((group) => { const rules = group.rules || []; return rules.length === 0 || rules.some((rule) => this.matches(row, rule, segment.objectType)); }));
     this.cache.set(id, { expires: Date.now() + 10000, value: result }); return result;
   }

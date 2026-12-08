@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, isAdmin } from "../common/access-scope";
+import { AccessUser, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 @Injectable()
 export class NotesService {
@@ -30,7 +30,8 @@ export class NotesService {
     const content = String(body.body ?? "").trim();
     if (!companyId) throw new BadRequestException("Company is required");
     if (!content || !/<[a-z][\s\S]*>/i.test(content) && !content.replace(/<[^>]*>/g, "").trim()) throw new BadRequestException("Note content is required");
-    const company = await this.prisma.company.findFirst({ where: { id: companyId, ...(isAdmin(user) ? {} : { OR: [{ ownerId: user.sub }, { createdById: user.sub }] }) }, select: { id: true } });
+    const ownerIds = visibleOwnerIds(user);
+    const company = await this.prisma.company.findFirst({ where: { id: companyId, ...(ownerIds ? { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] } : {}) }, select: { id: true } });
     if (!company) throw new BadRequestException("Invalid company");
     const links = Array.isArray(body.links) ? body.links as Array<{ id?: unknown; kind?: unknown }> : [];
     const followUp = body.followUp as { enabled?: boolean; title?: string; type?: string; dueAt?: string; ownerId?: string } | undefined;

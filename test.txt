@@ -1,0 +1,27 @@
+
+Runtime TypeError
+
+
+Failed to fetch
+
+src\features\auth\auth-provider.tsx (53:30) @ AuthProvider.useEffect
+
+
+  51 |         getCache.clear();
+  52 |       }
+> 53 |       const response = await originalFetch(input, nextInit);
+     |                              ^
+  54 |       if (cacheable && response.ok) {
+  55 |         const body = await response.clone().text();
+  56 |         getCache.set(url, { body, expiresAt: Date.now() + GET_CACHE_TTL_MS, status: response.status, statusText: response.statusText });
+Call Stack
+11
+
+Show 8 ignore-listed frame(s)
+AuthProvider.useEffect
+src\features\auth\auth-provider.tsx (53:30)
+reset
+src\features\users\users-page.tsx (325:28)
+onClick
+src\features\users\users-page.tsx (408:26)
+1

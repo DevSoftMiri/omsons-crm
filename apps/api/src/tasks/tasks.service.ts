@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 const parseActivityDate = (value: unknown) => {
   const raw = String(value);
@@ -19,7 +19,7 @@ export class TasksService {
 
   async list(companyId?: string, contactId?: string, user?: AccessUser) {
     return this.prisma.task.findMany({
-      where: { companyId: companyId || undefined, contactId: contactId || undefined, assigneeId: user ? ownerScope(user) : undefined },
+      where: { companyId: companyId || undefined, contactId: contactId || undefined, ...(user && visibleOwnerIds(user) ? { assigneeId: { in: visibleOwnerIds(user) } } : {}) },
       include: this.include,
       orderBy: [{ status: "asc" }, { dueAt: "asc" }, { createdAt: "desc" }],
     });

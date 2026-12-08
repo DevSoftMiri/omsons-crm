@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, ownerScope } from "../common/access-scope";
+import { AccessUser, visibleOwnerIds } from "../common/access-scope";
 
 @Injectable()
 export class DashboardService {
@@ -12,7 +12,7 @@ export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async summary(query: { period?: string; ownerId?: string; region?: string; pipeline?: string }, user: AccessUser) {
-    const scopedQuery = { ...query, ownerId: ownerScope(user, query.ownerId) };
+    const scopedQuery = { ...query, ownerIds: visibleOwnerIds(user, query.ownerId) };
     const cacheKey = JSON.stringify({ ...scopedQuery, roles: user.roles ?? [] });
     const cached = this.cache.get(cacheKey);
     const nowMs = Date.now();
@@ -24,7 +24,7 @@ export class DashboardService {
     return this.refresh(cacheKey, scopedQuery);
   }
 
-  private refresh(queryKey: string, query: { period?: string; ownerId?: string; region?: string; pipeline?: string }) {
+  private refresh(queryKey: string, query: { period?: string; ownerId?: string; ownerIds?: string[]; region?: string; pipeline?: string }) {
     const existing = this.inFlight.get(queryKey);
     if (existing) return existing;
     const request = this.loadSummary(query).finally(() => this.inFlight.delete(queryKey));
@@ -32,24 +32,25 @@ export class DashboardService {
     return request;
   }
 
-  private async loadSummary(query: { period?: string; ownerId?: string; region?: string; pipeline?: string }) {
-    const queryKey = JSON.stringify({ period: query.period ?? "current-quarter", ownerId: query.ownerId ?? "", region: query.region ?? "", pipeline: query.pipeline ?? "" });
+  private async loadSummary(query: { period?: string; ownerId?: string; ownerIds?: string[]; region?: string; pipeline?: string }) {
+    const queryKey = JSON.stringify({ period: query.period ?? "current-quarter", ownerIds: query.ownerIds ?? [], region: query.region ?? "", pipeline: query.pipeline ?? "" });
     const db = this.prisma as any;
     const now = new Date();
     const start = this.periodStart(query.period ?? "current-quarter", now);
     const end = new Date(now); end.setDate(end.getDate() + 1); end.setHours(0, 0, 0, 0);
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const baseDeal = { pipeline: query.pipeline || undefined, ownerId: query.ownerId || undefined, company: query.region ? { regions: { has: query.region } } : undefined };
+    const ownerFilter = query.ownerIds ? { in: query.ownerIds } : undefined;
+    const baseDeal = { pipeline: query.pipeline || undefined, ownerId: ownerFilter, company: query.region ? { regions: { has: query.region } } : undefined };
     const openDealWhere = { ...baseDeal, stage: { notIn: ["Closed Won", "Closed Lost"] } };
     const dashboardQueries = await Promise.allSettled([
       db.deal.findMany({ where: openDealWhere, orderBy: { updatedAt: "desc" }, take: 500, select: { id: true, stage: true, amount: true, probability: true, productCategory: true, company: { select: { regions: true, customerType: true } } } }),
-      db.lead.count({ where: { createdAt: { gte: start, lt: end }, ownerId: query.ownerId || undefined } }),
-      db.company.count({ where: { createdAt: { gte: start, lt: end }, ownerId: query.ownerId || undefined, regions: query.region ? { has: query.region } : undefined } }),
-      db.visit.count({ where: { visitedAt: { gte: start, lt: end }, userId: query.ownerId || undefined } }),
-      db.task.findMany({ where: { doneAt: null, assigneeId: query.ownerId || undefined, dueAt: { not: null } }, orderBy: { dueAt: "asc" }, take: 20, select: { id: true, title: true, dueAt: true, lead: { select: { id: true, title: true } } } }),
-      db.followUp.findMany({ where: { completedAt: null, ownerId: query.ownerId || undefined }, orderBy: { dueAt: "asc" }, take: 20, select: { id: true, title: true, dueAt: true, lead: { select: { id: true, title: true } } } }),
+      db.lead.count({ where: { createdAt: { gte: start, lt: end }, ownerId: ownerFilter } }),
+      db.company.count({ where: { createdAt: { gte: start, lt: end }, ownerId: ownerFilter, regions: query.region ? { has: query.region } : undefined } }),
+      db.visit.count({ where: { visitedAt: { gte: start, lt: end }, userId: ownerFilter } }),
+      db.task.findMany({ where: { doneAt: null, assigneeId: ownerFilter, dueAt: { not: null } }, orderBy: { dueAt: "asc" }, take: 20, select: { id: true, title: true, dueAt: true, lead: { select: { id: true, title: true } } } }),
+      db.followUp.findMany({ where: { completedAt: null, ownerId: ownerFilter }, orderBy: { dueAt: "asc" }, take: 20, select: { id: true, title: true, dueAt: true, lead: { select: { id: true, title: true } } } }),
       db.deal.findMany({ where: { ...baseDeal, stage: { notIn: ["Closed Won", "Closed Lost"] }, OR: [{ closeDate: { gte: now, lt: monthEnd } }, { expectedCloseDate: { gte: now, lt: monthEnd } }] }, orderBy: { closeDate: "asc" }, take: 10, select: { id: true, name: true, amount: true, stage: true, closeDate: true, expectedCloseDate: true, company: { select: { id: true, name: true } } } }),
-      db.company.findMany({ where: { isArchived: false, ownerId: query.ownerId || undefined, regions: query.region ? { has: query.region } : undefined }, orderBy: { updatedAt: "desc" }, take: 8, select: { id: true, name: true, regions: true, customerType: true, updatedAt: true, owner: { select: { id: true, name: true } }, deals: { where: { stage: { notIn: ["Closed Won", "Closed Lost"] } }, select: { amount: true } } } }),
+      db.company.findMany({ where: { isArchived: false, ownerId: ownerFilter, regions: query.region ? { has: query.region } : undefined }, orderBy: { updatedAt: "desc" }, take: 8, select: { id: true, name: true, regions: true, customerType: true, updatedAt: true, owner: { select: { id: true, name: true } }, deals: { where: { stage: { notIn: ["Closed Won", "Closed Lost"] } }, select: { amount: true } } } }),
       db.activity.findMany({ orderBy: { createdAt: "desc" }, take: 12, select: { id: true, type: true, subject: true, createdAt: true, user: { select: { id: true, name: true } } } }),
     ]);
     const failedQueries = dashboardQueries.filter((query) => query.status === "rejected");

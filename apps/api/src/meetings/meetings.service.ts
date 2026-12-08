@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 const select = {
   id: true, name: true, activityAt: true, ownerId: true, type: true, outcome: true,
@@ -28,7 +28,7 @@ export class MeetingsService {
     const sortBy = allowedSorts.includes(query.sortBy) ? query.sortBy : "activityAt";
     const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
     const where: any = {
-      ownerId: ownerScope(user, query.ownerId),
+      ...(visibleOwnerIds(user, query.ownerId) ? { ownerId: { in: visibleOwnerIds(user, query.ownerId) } } : {}),
       companyId: query.companyId || undefined,
       type: query.type || undefined,
       outcome: query.outcome || undefined,

@@ -1,0 +1,569 @@
+[
+  {
+    "id": "291",
+    "display_name": "Abhishek Panda",
+    "role": "RSM",
+    "email": "rsm.e1@omsonsnsi.com",
+    "status": "INACTIVE",
+    "profile_id": "51",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "RSM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": "19",
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "268",
+        "display_name": "Susheel Kumar",
+        "role": "NSM",
+        "email": "susheel.kumar@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "313",
+    "display_name": "Adesh Singh",
+    "role": "ASM",
+    "email": "adesh.singh@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "95",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "274",
+    "display_name": "Aditya Setia",
+    "role": "STAFF",
+    "email": "devbigu@gmail.com",
+    "status": "INACTIVE",
+    "profile_id": "89",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "1",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "273",
+    "display_name": "Ahmedabad Warehouse",
+    "role": "STAFF",
+    "email": "warehouse.amd@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "88",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "2",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "276",
+    "display_name": "AMBALA - HEAD OFFICE",
+    "role": "STAFF",
+    "email": "sales@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "90",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "2",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "294",
+    "display_name": "ASHU KUMAR",
+    "role": "ASM",
+    "email": "ashu.kumar@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "56",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "277",
+    "display_name": "ASM CENTRAL 1 AP",
+    "role": "ASM",
+    "email": "asmcentral1@ap.com",
+    "status": "INACTIVE",
+    "profile_id": "91",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "38",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "283",
+        "display_name": "GOWTHAM KUMAR",
+        "role": "RSM",
+        "email": "gowtham@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "290",
+    "display_name": "DEEPAK BAPU WAGH",
+    "role": "ASM",
+    "email": "sales.nk@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "50",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "283",
+    "display_name": "GOWTHAM KUMAR",
+    "role": "RSM",
+    "email": "gowtham@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "38",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "RSM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": "19",
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "268",
+        "display_name": "Susheel Kumar",
+        "role": "NSM",
+        "email": "susheel.kumar@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "284",
+    "display_name": "HIMANSHU SHARMA",
+    "role": "STAFF",
+    "email": "himanshu@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "41",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "1",
+    "parent_rsm_id": "84",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "269",
+        "display_name": "Surjeet Saini",
+        "role": "RSM",
+        "email": "rsm.n1@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "270",
+    "display_name": "Kamalpreet Singh",
+    "role": "RSM",
+    "email": "sales.amd@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "85",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "RSM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": "19",
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "268",
+        "display_name": "Susheel Kumar",
+        "role": "NSM",
+        "email": "susheel.kumar@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "295",
+    "display_name": "M P JAGAN",
+    "role": "ASM",
+    "email": "mpjagan@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "57",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "38",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "283",
+        "display_name": "GOWTHAM KUMAR",
+        "role": "RSM",
+        "email": "gowtham@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "288",
+    "display_name": "Manapadu Sravan Kumar Reddy",
+    "role": "ASM",
+    "email": "sravan@omsonsnsi.com",
+    "status": "INACTIVE",
+    "profile_id": "46",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "38",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "283",
+        "display_name": "GOWTHAM KUMAR",
+        "role": "RSM",
+        "email": "gowtham@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "281",
+    "display_name": "MANPREET SINGH",
+    "role": "STAFF",
+    "email": "sales11@omsonsnsi.com",
+    "status": "INACTIVE",
+    "profile_id": "24",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "2",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "272",
+    "display_name": "Mayank Gupta",
+    "role": "ASM",
+    "email": "mayankgupta@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "87",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "293",
+    "display_name": "N. VIJAYARAGAVAN",
+    "role": "ASM",
+    "email": "sales.tn@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "54",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "304",
+    "display_name": "NAVEEN KUMAR JANGID",
+    "role": "ASM",
+    "email": "naveen.jangid@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "94",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "282",
+    "display_name": "NEERAJ SHARMA",
+    "role": "ASM",
+    "email": "sales.chd1@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "29",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "84",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "269",
+        "display_name": "Surjeet Saini",
+        "role": "RSM",
+        "email": "rsm.n1@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "297",
+    "display_name": "PANKAJ KUMAR LAXMAN SING RAJPUT",
+    "role": "ASM",
+    "email": "pankaj.rajput@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "93",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "285",
+    "display_name": "Pardeep Kumar",
+    "role": "ASM",
+    "email": "sales.edu@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "43",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "84",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "269",
+        "display_name": "Surjeet Saini",
+        "role": "RSM",
+        "email": "rsm.n1@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "287",
+    "display_name": "Pothraj vinod kumar",
+    "role": "ASM",
+    "email": "vinodkumar.p@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "45",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "38",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "283",
+        "display_name": "GOWTHAM KUMAR",
+        "role": "RSM",
+        "email": "gowtham@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "286",
+    "display_name": "RAHUL SOROUT",
+    "role": "STAFF",
+    "email": "sales.delhi@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "44",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "1",
+    "parent_rsm_id": null,
+    "parent_asm_id": "94",
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "304",
+        "display_name": "NAVEEN KUMAR JANGID",
+        "role": "ASM",
+        "email": "naveen.jangid@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "292",
+    "display_name": "Rajib Kalita",
+    "role": "ASM",
+    "email": "sales.ne@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "52",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "51",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "291",
+        "display_name": "Abhishek Panda",
+        "role": "RSM",
+        "email": "rsm.e1@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "289",
+    "display_name": "Rayapu Reddy Durga Kiran",
+    "role": "ASM",
+    "email": "durgakiran@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "47",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "38",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "283",
+        "display_name": "GOWTHAM KUMAR",
+        "role": "RSM",
+        "email": "gowtham@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "271",
+    "display_name": "Rupesh Singh",
+    "role": "ASM",
+    "email": "sales.brc@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "86",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "ASM",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "269",
+    "display_name": "Surjeet Saini",
+    "role": "RSM",
+    "email": "rsm.n1@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "84",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "RSM",
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": "19",
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "268",
+        "display_name": "Susheel Kumar",
+        "role": "NSM",
+        "email": "susheel.kumar@omsonsnsi.com"
+      }
+    ]
+  },
+  {
+    "id": "268",
+    "display_name": "Susheel Kumar",
+    "role": "NSM",
+    "email": "susheel.kumar@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "19",
+    "profile_table": "admin_profiles",
+    "staff_role_type": null,
+    "parent_rsm_id": null,
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": []
+  },
+  {
+    "id": "296",
+    "display_name": "Tinku Rajput",
+    "role": "STAFF",
+    "email": "sales.amd1@omsonsnsi.com",
+    "status": "ACTIVE",
+    "profile_id": "92",
+    "profile_table": "staff_profiles",
+    "staff_role_type": "1",
+    "parent_rsm_id": "85",
+    "parent_asm_id": null,
+    "reporting_manager_id": null,
+    "rsm_ids": [],
+    "reporting_managers": [
+      {
+        "id": "270",
+        "display_name": "Kamalpreet Singh",
+        "role": "RSM",
+        "email": "sales.amd@omsonsnsi.com"
+      }
+    ]
+  }
+]

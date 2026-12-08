@@ -1,0 +1,9 @@
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "designation" TEXT;
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "sourceStaffId" TEXT;
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "managerId" TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS "User_sourceStaffId_key" ON "User"("sourceStaffId");
+CREATE INDEX IF NOT EXISTS "User_managerId_idx" ON "User"("managerId");
+DO $$ BEGIN
+  ALTER TABLE "User" ADD CONSTRAINT "User_managerId_fkey" FOREIGN KEY ("managerId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

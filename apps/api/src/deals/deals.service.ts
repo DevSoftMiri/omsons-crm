@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 @Injectable()
 export class DealsService {
@@ -15,7 +15,7 @@ export class DealsService {
       pipeline: query.pipeline ?? "",
       companyId: query.companyId ?? "",
       stage: query.stage ?? "",
-      ownerId: ownerScope(user, query.ownerId) ?? "",
+      ownerId: visibleOwnerIds(user, query.ownerId)?.join(",") ?? "",
       search: query.search?.trim() ?? "",
       sortBy: query.sortBy ?? "createdAt",
       sortOrder: query.sortOrder ?? "desc",
@@ -44,7 +44,7 @@ export class DealsService {
         pipeline: query.pipeline || undefined,
         companyId: query.companyId || undefined,
         stage: query.stage || undefined,
-        ownerId: ownerScope(user, query.ownerId),
+        ...(visibleOwnerIds(user, query.ownerId) ? { ownerId: { in: visibleOwnerIds(user, query.ownerId) } } : {}),
         OR: search ? [{ name: { contains: search, mode: "insensitive" } }, { company: { name: { contains: search, mode: "insensitive" } } }] : undefined
       },
       select: {

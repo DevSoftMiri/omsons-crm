@@ -5,7 +5,7 @@ import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { PrismaModule } from "../prisma/prisma.module";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
+import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 @Controller("contacts")
 class ContactsController {
@@ -16,8 +16,9 @@ class ContactsController {
     const value = search.trim();
     const page = Math.max(1, Number.parseInt(pageQuery, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(limitQuery, 10) || 25));
+    const ownerIds = visibleOwnerIds(user);
     const where: Prisma.ContactWhereInput = {
-      ...(companyId ? { companyId } : {}), ownerId: ownerScope(user),
+      ...(companyId ? { companyId } : {}), ...(ownerIds ? { ownerId: { in: ownerIds } } : {}),
         ...(value
         ? {
             OR: [

@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   Store,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -35,6 +36,7 @@ const navigationItems = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
+  const adminNavigation = user?.roles?.some((role) => role.toLowerCase() === "admin") ? [["Users", Users, "/users"]] as const : [];
   const [createOpen, setCreateOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -115,7 +117,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="border-t border-white/25 py-3">
             <div className="space-y-1">
-              {navigationItems.map(([label, Icon, href]) => {
+              {[...navigationItems, ...adminNavigation].map(([label, Icon, href]) => {
                 const active =
                   href === "/deals"
                     ? pathname.startsWith("/deals")
@@ -129,6 +131,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           ? pathname.startsWith("/tasks")
                         : href === "/segments"
                           ? pathname.startsWith("/segments")
+                          : href === "/users"
+                            ? pathname.startsWith("/users")
                           : false;
                 return (
                   <Link
