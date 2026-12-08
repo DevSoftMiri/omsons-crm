@@ -11,6 +11,11 @@ const select = {
   ,company: { select: { id: true, name: true, parentCompanyId: true } }
 };
 
+const parseActivityDate = (value: unknown) => {
+  const raw = String(value);
+  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+05:30`);
+};
+
 @Injectable()
 export class MeetingsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -78,7 +83,7 @@ export class MeetingsService {
     if (!partial && !body.activityAt) throw new BadRequestException("Activity date is required");
     const data: Record<string, unknown> = {};
     if (body.name !== undefined) { if (typeof body.name !== "string" || !body.name.trim()) throw new BadRequestException("Meeting name is required"); data.name = body.name.trim(); }
-    if (body.activityAt !== undefined) { const date = new Date(String(body.activityAt)); if (Number.isNaN(date.getTime())) throw new BadRequestException("Activity date is invalid"); data.activityAt = date; }
+    if (body.activityAt !== undefined) { const date = parseActivityDate(body.activityAt); if (Number.isNaN(date.getTime())) throw new BadRequestException("Activity date is invalid"); data.activityAt = date; }
     for (const key of ["type", "outcome", "location"]) if (body[key] !== undefined) data[key] = body[key] === "" ? null : body[key];
     for (const [key, model] of [["ownerId", "user"], ["contactId", "contact"], ["dealId", "deal"], ["companyId", "company"]] as const) {
       if (body[key] !== undefined) {

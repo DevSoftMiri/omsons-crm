@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 export type Meeting = {
@@ -849,7 +850,7 @@ export function MeetingModal({
     meeting
       ? {
           name: meeting.name,
-          activityAt: meeting.activityAt.slice(0, 16),
+          activityAt: toLocalDateTimeInput(meeting.activityAt),
           ownerId: meeting.ownerId ?? "",
           type: meeting.type ?? "",
           outcome: meeting.outcome ?? "",
@@ -937,7 +938,7 @@ export function MeetingModal({
         {
           method: meeting ? "PATCH" : "POST",
           headers: createHeaders(createIdempotencyKey()),
-          body: JSON.stringify(form),
+          body: JSON.stringify({ ...form, activityAt: localDateTimeToIso(form.activityAt) }),
         },
       );
       const payload = (await response.json().catch(() => null)) as {

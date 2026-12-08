@@ -2,6 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, canAccessOwner, isAdmin, ownerScope } from "../common/access-scope";
 
+const parseActivityDate = (value: unknown) => {
+  const raw = String(value);
+  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+05:30`);
+};
+
 @Injectable()
 export class TasksService {
   constructor(private readonly prisma: PrismaService) {}
@@ -80,11 +85,11 @@ export class TasksService {
       }
     }
     if (body.priority !== undefined) data.priority = body.priority === null || body.priority === "" || body.priority === "NONE" ? null : body.priority;
-    if (body.dueAt !== undefined) data.dueAt = body.dueAt ? new Date(String(body.dueAt)) : null;
+    if (body.dueAt !== undefined) data.dueAt = body.dueAt ? parseActivityDate(body.dueAt) : null;
     if (body.reminderAt !== undefined) {
       if (!body.reminderAt) data.reminderAt = null;
       else if (/^\d+$/.test(String(body.reminderAt)) && data.dueAt instanceof Date) data.reminderAt = new Date(data.dueAt.getTime() - Number(body.reminderAt) * 60_000);
-      else data.reminderAt = new Date(String(body.reminderAt));
+      else data.reminderAt = parseActivityDate(body.reminderAt);
     }
     if (body.doneAt !== undefined && body.status === undefined) {
       data.doneAt = body.doneAt ? new Date(String(body.doneAt)) : null;

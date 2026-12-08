@@ -9,6 +9,7 @@ import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { industryOptions } from "./company-industries";
 import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { MeetingModal, type Meeting } from "../meetings/meetings-page";
+import { currentLocalDateTimeInput, localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 import {
   Bot,
   BriefcaseBusiness,
@@ -523,7 +524,7 @@ function CreateNoteModal({ company, users, onClose, onSaved }: { company: Compan
   const [followUpType, setFollowUpType] = useState("TASK");
   const [followUpTitle, setFollowUpTitle] = useState("");
   const [ownerId, setOwnerId] = useState("");
-  const [dueAt, setDueAt] = useState(() => new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 16));
+  const [dueAt, setDueAt] = useState(() => currentLocalDateTimeInput(2 * 86400000));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { void fetch(`${API_URL}/meetings?companyId=${encodeURIComponent(company.id)}&limit=100`, { cache: "no-store" }).then((response) => response.json()).then((payload: { data?: Meeting[] }) => setMeetings(payload.data ?? [])).catch(() => setError("Unable to load existing activities")); }, [company.id]);
@@ -1090,7 +1091,7 @@ function sanitizeTaskNotes(value: string) {
 }
 
 function CreateTaskModal({ company, users, task, onClose, onSaved }: { company: CompanyRecord; users: Array<{ id: string; name: string }>; task?: CompanyTask | null; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [form, setForm] = useState({ title: task?.title || "", dueAt: task?.dueAt ? task.dueAt.slice(0, 16) : "", reminderAt: task?.reminderAt ? task.reminderAt.slice(0, 16) : "", taskType: task?.taskType || "TODO", priority: task?.priority || "", queue: task?.queue || "", assigneeId: task?.assignee?.id || users[0]?.id || "", notes: task?.notes || "" });
+  const [form, setForm] = useState({ title: task?.title || "", dueAt: toLocalDateTimeInput(task?.dueAt), reminderAt: toLocalDateTimeInput(task?.reminderAt), taskType: task?.taskType || "TODO", priority: task?.priority || "", queue: task?.queue || "", assigneeId: task?.assignee?.id || users[0]?.id || "", notes: task?.notes || "" });
   const [saving, setSaving] = useState(false); const [error, setError] = useState(""); const [active, setActive] = useState({ bold: false, italic: false, underline: false, bullet: false, number: false }); const editorRef = useRef<HTMLDivElement>(null); const rangeRef = useRef<Range | null>(null);
   const update = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
   useEffect(() => { if (editorRef.current) editorRef.current.innerHTML = form.notes || ""; }, [task?.id]);
