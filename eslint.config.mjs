@@ -24,6 +24,7 @@ const nodeGlobals = {
   crypto: "readonly",
   module: "readonly",
   process: "readonly",
+  setTimeout: "readonly",
   require: "readonly"
 };
 
@@ -33,6 +34,7 @@ export default [
       "**/.next/**",
       "**/dist/**",
       "**/node_modules/**",
+      "**/src/generated/**",
       "**/tsconfig.tsbuildinfo"
     ]
   },

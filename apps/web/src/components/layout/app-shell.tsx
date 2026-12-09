@@ -34,16 +34,41 @@ const navigationItems = [
   ["Brand", Settings, "#"],
 ] as const;
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  compact = false,
+}: {
+  children: React.ReactNode;
+  compact?: boolean;
+}) {
   const { user, loading, logout } = useAuth();
-  const adminNavigation = user?.roles?.some((role) => role.toLowerCase() === "admin") ? [["Users", Users, "/users"]] as const : [];
+  const displayRole = user?.roles?.some(
+    (role) => role.toLowerCase() === "admin",
+  )
+    ? "Admin"
+    : user?.designation?.trim() || "Staff";
+  const adminNavigation = user?.roles?.some(
+    (role) => role.toLowerCase() === "admin",
+  )
+    ? ([["Users", Users, "/users"]] as const)
+    : [];
   const [createOpen, setCreateOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [reminders, setReminders] = useState<
+    Array<{
+      id: string;
+      title: string;
+      dueAt?: string | null;
+      company?: { name?: string } | null;
+    }>
+  >([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [showSetupPrompt] = useState(false);
   const createMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
 
   useEffect(() => {
@@ -63,17 +88,57 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
     };
     const closeProfileMenu = (event: MouseEvent) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) setProfileOpen(false);
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(event.target as Node)
+      )
+        setProfileOpen(false);
+    };
+    const closeNotifications = (event: MouseEvent) => {
+      if (
+        notificationsRef.current &&
+        !notificationsRef.current.contains(event.target as Node)
+      )
+        setNotificationsOpen(false);
     };
     document.addEventListener("mousedown", closeCreateMenu);
     document.addEventListener("mousedown", closeProfileMenu);
+    document.addEventListener("mousedown", closeNotifications);
     return () => {
       document.removeEventListener("mousedown", closeCreateMenu);
       document.removeEventListener("mousedown", closeProfileMenu);
+      document.removeEventListener("mousedown", closeNotifications);
     };
   }, []);
 
-  if (loading) return <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">Checking session…</div>;
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const loadReminders = async () => {
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api"}/tasks/reminders`,
+          { cache: "no-store" },
+        );
+        if (active && response.ok) setReminders(await response.json());
+      } catch {
+        /* Notifications remain available when the API reconnects. */
+      }
+    };
+    void loadReminders();
+    const timer = window.setInterval(loadReminders, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user]);
+
+  if (loading)
+    return (
+      <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">
+        Checking session…
+      </div>
+    );
   if (!user) return null;
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-[#213343]">
@@ -117,39 +182,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="border-t border-white/25 py-3">
             <div className="space-y-1">
-              {[...navigationItems, ...adminNavigation].map(([label, Icon, href]) => {
-                const active =
-                  href === "/deals"
-                    ? pathname.startsWith("/deals")
-                    : href === "/companies"
-                      ? pathname.startsWith("/companies")
-                      : href === "/products"
-                        ? pathname.startsWith("/products")
-                        : href === "/meetings"
-                          ? pathname.startsWith("/meetings")
-                        : href === "/tasks"
-                          ? pathname.startsWith("/tasks")
-                        : href === "/segments"
-                          ? pathname.startsWith("/segments")
-                          : href === "/users"
-                            ? pathname.startsWith("/users")
-                          : false;
-                return (
-                  <Link
-                    className={`flex items-center rounded-md py-2.5 text-sm transition ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} ${
-                      active
-                        ? "bg-[#666666] text-white"
-                        : "text-white/85 hover:bg-white/10"
-                    }`}
-                    href={href}
-                    key={label}
-                    onClick={() => setMobileNavOpen(false)}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {!sidebarCollapsed ? label : null}
-                  </Link>
-                );
-              })}
+              {[...navigationItems, ...adminNavigation].map(
+                ([label, Icon, href]) => {
+                  const active =
+                    href === "/deals"
+                      ? pathname.startsWith("/deals")
+                      : href === "/companies"
+                        ? pathname.startsWith("/companies")
+                        : href === "/products"
+                          ? pathname.startsWith("/products")
+                          : href === "/meetings"
+                            ? pathname.startsWith("/meetings")
+                            : href === "/tasks"
+                              ? pathname.startsWith("/tasks")
+                              : href === "/segments"
+                                ? pathname.startsWith("/segments")
+                                : href === "/users"
+                                  ? pathname.startsWith("/users")
+                                  : false;
+                  return (
+                    <Link
+                      className={`flex items-center rounded-md py-2.5 text-sm transition ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} ${
+                        active
+                          ? "bg-[#666666] text-white"
+                          : "text-white/85 hover:bg-white/10"
+                      }`}
+                      href={href}
+                      key={label}
+                      onClick={() => setMobileNavOpen(false)}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {!sidebarCollapsed ? label : null}
+                    </Link>
+                  );
+                },
+              )}
             </div>
           </div>
         </nav>
@@ -170,7 +237,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : null}
       </aside>
 
-      <div className={`bg-[#232528] ${sidebarCollapsed ? "xl:pl-[68px]" : "xl:pl-[190px]"}`}>
+      <div
+        className={`bg-[#232528] ${sidebarCollapsed ? "xl:pl-[68px]" : "xl:pl-[190px]"}`}
+      >
         <header className="sticky top-0 z-50 flex h-[52px] items-center justify-between border-b border-black/10 bg-[#2f2f2f] px-3 text-white shadow-sm lg:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -230,7 +299,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               ) : null}
             </div>
-            {[Phone, Store, CheckSquare, Settings, Bell].map((Icon, index) => (
+            {[Phone, Store, CheckSquare, Settings].map((Icon, index) => (
               <button
                 className="relative hidden rounded-md p-1.5 text-white/90 hover:bg-white/10 sm:block"
                 key={index}
@@ -239,28 +308,112 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Icon className="h-4 w-4" />
               </button>
             ))}
+            <div className="relative hidden sm:block" ref={notificationsRef}>
+              <button
+                className="relative rounded-md p-1.5 text-white/90 hover:bg-white/10"
+                onClick={() => setNotificationsOpen((open) => !open)}
+                aria-label={`Notifications${reminders.length ? `, ${reminders.length} unread` : ""}`}
+                aria-expanded={notificationsOpen}
+                type="button"
+              >
+                <Bell className="h-4 w-4" />
+                {reminders.length ? (
+                  <span className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[#ff5c35] px-0.5 text-[9px] font-bold text-white">
+                    {reminders.length > 9 ? "9+" : reminders.length}
+                  </span>
+                ) : null}
+              </button>
+              {notificationsOpen ? (
+                <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-[#e2e7ec] bg-white p-3 text-[#213343] shadow-2xl">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <strong>Notifications</strong>
+                    {reminders.length ? (
+                      <span className="text-xs text-[#718096]">
+                        {reminders.length} reminder
+                        {reminders.length === 1 ? "" : "s"}
+                      </span>
+                    ) : null}
+                  </div>
+                  {reminders.length ? (
+                    <div className="max-h-80 overflow-y-auto">
+                      {reminders.map((item) => (
+                        <Link
+                          className="block border-b px-1 py-3 last:border-0 hover:bg-[#f7f9fb]"
+                          href={`/tasks`}
+                          key={item.id}
+                          onClick={() => setNotificationsOpen(false)}
+                        >
+                          <p className="text-sm font-semibold">{item.title}</p>
+                          <p className="mt-1 text-xs text-[#718096]">
+                            Reminder due
+                            {item.company?.name
+                              ? ` · ${item.company.name}`
+                              : ""}
+                          </p>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-[#718096]">
+                      No pending reminders
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
             <span className="hidden h-8 w-px bg-white/35 sm:block" />
             <div className="relative" ref={profileMenuRef}>
-              <button className="flex items-center gap-2 rounded-md p-1 hover:bg-white/10" onClick={() => setProfileOpen((open) => !open)} type="button" aria-expanded={profileOpen} aria-haspopup="menu">
+              <button
+                className="flex items-center gap-2 rounded-md p-1 hover:bg-white/10"
+                onClick={() => setProfileOpen((open) => !open)}
+                type="button"
+                aria-expanded={profileOpen}
+                aria-haspopup="menu"
+              >
                 <span className="grid h-6 w-6 place-items-center rounded-full bg-[#dbe4ed] text-xs font-semibold text-[#516f90]">
                   {(user.name || user.email || "U").charAt(0).toUpperCase()}
                 </span>
-                <span className="hidden text-left sm:inline"><span className="block text-base font-bold">{user.name || user.email}</span><span className="block text-[10px] font-normal text-white/70">{user.roles?.join(", ") || "Staff"}</span></span>
+                <span className="hidden text-left sm:inline">
+                  <span className="block text-base font-bold">
+                    {user.name || user.email}
+                  </span>
+                  <span className="block text-[10px] font-normal text-white/70">
+                    {displayRole}
+                  </span>
+                </span>
                 <ChevronDown className="h-4 w-4 text-white" />
               </button>
               {profileOpen ? (
-                <div className="absolute right-0 top-11 z-50 w-60 rounded-lg border border-white/10 bg-[#2f2f2f] p-2 text-white shadow-2xl" role="menu">
+                <div
+                  className="absolute right-0 top-11 z-50 w-60 rounded-lg border border-white/10 bg-[#2f2f2f] p-2 text-white shadow-2xl"
+                  role="menu"
+                >
                   <div className="border-b border-white/10 px-3 py-2">
-                    <p className="truncate text-sm font-semibold">{user.name || user.email}</p>
-                    <p className="truncate text-xs text-white/60">{user.roles?.join(", ") || "Staff"}</p>
+                    <p className="truncate text-sm font-semibold">
+                      {user.name || user.email}
+                    </p>
+                    <p className="truncate text-xs text-white/60">
+                      {displayRole}
+                    </p>
                   </div>
-                  <button className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-white/85 hover:bg-white/10" onClick={() => void logout()} type="button" role="menuitem">Logout</button>
+                  <button
+                    className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-white/85 hover:bg-white/10"
+                    onClick={() => void logout()}
+                    type="button"
+                    role="menuitem"
+                  >
+                    Logout
+                  </button>
                 </div>
               ) : null}
             </div>
           </div>
         </header>
-        <main className="min-h-screen overflow-visible rounded-tl-[22px] bg-white p-0">{children}</main>
+        <main
+          className={`${compact ? "h-[calc(100dvh-52px)] min-h-0 overflow-hidden" : "min-h-screen overflow-visible"} rounded-tl-[22px] bg-white p-0`}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

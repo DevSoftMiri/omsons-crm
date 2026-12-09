@@ -13,33 +13,34 @@ model User {
   email            String     @unique
   passwordHash     String
   name             String
-  designation      String?
-  sourceStaffId    String?    @unique
-  managerId        String?
   phone            String?
   refreshTokenHash String?
   isActive         Boolean    @default(true)
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
+  designation      String?
+  sourceStaffId    String?    @unique
+  managerId        String?
   activities       Activity[]
-  meetings         Meeting[]
   auditLogs        AuditLog[] @relation("AuditActor")
-  ownedCompanies   Company[]  @relation("CompanyOwner")
   createdCompanies Company[]  @relation("CompanyCreator")
+  ownedCompanies   Company[]  @relation("CompanyOwner")
   ownedContacts    Contact[]  @relation("ContactOwner")
   ownedDeals       Deal[]     @relation("DealOwner")
   followUps        FollowUp[]
   assignedLeads    Lead[]     @relation("LeadOwner")
+  meetings         Meeting[]
   notes            Note[]
   createdSegments  Segment[]  @relation("SegmentCreator")
   tasks            Task[]
-  roles            UserRole[]
-  visits           Visit[]
   manager          User?      @relation("UserHierarchy", fields: [managerId], references: [id])
   reports          User[]     @relation("UserHierarchy")
+  roles            UserRole[]
+  visits           Visit[]
 
   @@index([email])
   @@index([isActive])
+  @@index([managerId])
 }
 
 model Role {
@@ -88,41 +89,38 @@ model RolePermission {
 }
 
 model Company {
-  id                         String    @id @default(cuid())
-  accountNumber              Int       @unique @default(autoincrement())
+  id                         String     @id @default(cuid())
   name                       String
   industry                   String?
   website                    String?
   city                       String?
   state                      String?
-  country                    String    @default("India")
-  createdAt                  DateTime  @default(now())
-  updatedAt                  DateTime  @updatedAt
-  regions                    String[]  @default([])
+  country                    String     @default("India")
+  createdAt                  DateTime   @default(now())
+  updatedAt                  DateTime   @updatedAt
+  regions                    String[]   @default([])
   parentCompanyId            String?
   ownerId                    String?
-  ownerName                  String?
-  createdById                String?
-  lifecycleStage             String    @default("Subscriber")
-  isArchived                 Boolean   @default(false)
+  isArchived                 Boolean    @default(false)
   phone                      String?
-  annualRevenue              Decimal?  @db.Decimal(14, 2)
+  annualRevenue              Decimal?   @db.Decimal(14, 2)
   companySize                String?
   customerSince              DateTime?
   customerType               String?
-  marketType                 String?
-  targetAccount              Boolean   @default(false)
+  targetAccount              Boolean    @default(false)
   idealCustomerProfileTier   String?
-  numberOfBlockers           Int       @default(0)
-  numberOfBuyingRoleContacts Int       @default(0)
-  numberOfDecisionMakers     Int       @default(0)
-  customFields               Json      @default("{}")
+  numberOfBlockers           Int        @default(0)
+  numberOfBuyingRoleContacts Int        @default(0)
+  numberOfDecisionMakers     Int        @default(0)
+  customFields               Json       @default("{}")
   domainName                 String?
   postalCode                 String?
   numberOfEmployees          Int?
   timeZone                   String?
   description                String?
   linkedinCompanyPage        String?
+  ownerName                  String?
+  lifecycleStage             String     @default("Subscriber")
   accountSource              String?
   gstNumber                  String?
   billingStreet              String?
@@ -134,19 +132,22 @@ model Company {
   shippingCity               String?
   shippingState              String?
   shippingPostalCode         String?
-  shippingCountry             String?
-  shippingSameAsBilling      Boolean   @default(false)
-  owner                      User?     @relation("CompanyOwner", fields: [ownerId], references: [id])
-  createdBy                  User?     @relation("CompanyCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  parentCompany              Company?  @relation("CompanyHierarchy", fields: [parentCompanyId], references: [id])
-  subCompanies               Company[] @relation("CompanyHierarchy")
+  shippingCountry            String?
+  shippingSameAsBilling      Boolean    @default(false)
+  marketType                 String?
+  createdById                String?
+  accountNumber              Int        @unique @default(autoincrement())
+  createdBy                  User?      @relation("CompanyCreator", fields: [createdById], references: [id])
+  owner                      User?      @relation("CompanyOwner", fields: [ownerId], references: [id])
+  parentCompany              Company?   @relation("CompanyHierarchy", fields: [parentCompanyId], references: [id])
+  subCompanies               Company[]  @relation("CompanyHierarchy")
   contacts                   Contact[]
   deals                      Deal[]
   dealers                    Dealer[]
+  followUps                  FollowUp[]
   leads                      Lead[]
   meetings                   Meeting[]
   notes                      Note[]
-  followUps                  FollowUp[]
   tasks                      Task[]
 
   @@index([name])
@@ -164,44 +165,45 @@ model Company {
 }
 
 model Contact {
-  id              String     @id @default(cuid())
-  firstName       String
-  lastName        String?
-  email           String?
-  phone           String?
-  title           String?
-  companyId       String?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
-  ownerId         String?
-  lifecycleStage  String?
-  leadStatus      String?
-  contactSource   String?
-  lastContactedAt DateTime?
-  nextFollowUpAt  DateTime?
-  department      String?
-  roleInPurchase  String?
-  salutation      String?
-  mobile          String?
-  reportsTo       String?
-  authorityLevel  String?
-  description     String?
-  sameAsCompanyAddress Boolean @default(false)
-  mailingCountry  String?
-  mailingStreet   String?
-  mailingAddress2 String?
-  mailingCity     String?
-  mailingState    String?
-  mailingPostalCode String?
-  activities      Activity[]
-  company         Company?   @relation(fields: [companyId], references: [id])
-  owner           User?      @relation("ContactOwner", fields: [ownerId], references: [id])
-  deals           Deal[]
-  leads           Lead[]
-  notes           Note[]
-  meetings        Meeting[]
-  tasks           Task[]
+  id                   String     @id @default(cuid())
+  firstName            String
+  lastName             String?
+  email                String?
+  phone                String?
+  title                String?
+  companyId            String?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+  ownerId              String?
+  lifecycleStage       String?
+  leadStatus           String?
+  contactSource        String?
+  lastContactedAt      DateTime?
+  nextFollowUpAt       DateTime?
+  department           String?
+  roleInPurchase       String?
+  salutation           String?
+  mobile               String?
+  reportsTo            String?
+  authorityLevel       String?
+  description          String?
+  sameAsCompanyAddress Boolean    @default(false)
+  mailingCountry       String?
+  mailingStreet        String?
+  mailingAddress2      String?
+  mailingCity          String?
+  mailingState         String?
+  mailingPostalCode    String?
+  activities           Activity[]
+  company              Company?   @relation(fields: [companyId], references: [id])
+  owner                User?      @relation("ContactOwner", fields: [ownerId], references: [id])
+  deals                Deal[]
+  leads                Lead[]
+  meetings             Meeting[]
+  notes                Note[]
+  tasks                Task[]
 
+  @@unique([companyId, email])
   @@index([email])
   @@index([phone])
   @@index([firstName, lastName])
@@ -213,7 +215,6 @@ model Contact {
   @@index([contactSource])
   @@index([createdAt])
   @@index([companyId, createdAt])
-  @@unique([companyId, email])
 }
 
 model Dealer {
@@ -355,22 +356,22 @@ model Activity {
 }
 
 model Meeting {
-  id          String   @id @default(cuid())
-  name        String
-  activityAt  DateTime
-  ownerId     String?
-  type        String?
-  outcome     String?
-  location    String?
-  contactId   String?
-  dealId      String?
-  companyId   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  owner       User?    @relation(fields: [ownerId], references: [id])
-  contact     Contact? @relation(fields: [contactId], references: [id])
-  deal        Deal?    @relation(fields: [dealId], references: [id])
-  company     Company? @relation(fields: [companyId], references: [id])
+  id         String   @id @default(cuid())
+  name       String
+  activityAt DateTime
+  ownerId    String?
+  type       String?
+  outcome    String?
+  location   String?
+  contactId  String?
+  dealId     String?
+  companyId  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  company    Company? @relation(fields: [companyId], references: [id])
+  contact    Contact? @relation(fields: [contactId], references: [id])
+  deal       Deal?    @relation(fields: [dealId], references: [id])
+  owner      User?    @relation(fields: [ownerId], references: [id])
 
   @@index([activityAt])
   @@index([ownerId])
@@ -382,21 +383,21 @@ model Meeting {
 }
 
 model Note {
-  id        String   @id @default(cuid())
-  title     String?
+  id        String         @id @default(cuid())
   body      String
-  companyId String?
   leadId    String?
   contactId String?
   authorId  String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  author    User?    @relation(fields: [authorId], references: [id])
-  company   Company? @relation(fields: [companyId], references: [id])
-  contact   Contact? @relation(fields: [contactId], references: [id])
-  links     NoteActivity[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  title     String?
+  companyId String?
   followUps FollowUp[]
-  lead      Lead?    @relation(fields: [leadId], references: [id])
+  author    User?          @relation(fields: [authorId], references: [id])
+  company   Company?       @relation(fields: [companyId], references: [id])
+  contact   Contact?       @relation(fields: [contactId], references: [id])
+  lead      Lead?          @relation(fields: [leadId], references: [id])
+  links     NoteActivity[]
 }
 
 model NoteActivity {
@@ -404,34 +405,34 @@ model NoteActivity {
   noteId     String
   activityId String
   kind       String
-  note       Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now())
+  note       Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
 
   @@unique([noteId, activityId, kind])
   @@index([activityId, kind])
 }
 
 model Task {
-  id         String    @id @default(cuid())
+  id         String     @id @default(cuid())
   title      String
   dueAt      DateTime?
+  priority   Priority?  @default(MEDIUM)
+  doneAt     DateTime?
+  leadId     String?
+  assigneeId String?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  companyId  String?
   reminderAt DateTime?
-  taskType   String    @default("TODO")
-  priority   Priority?
+  taskType   String     @default("TODO")
   queue      String?
   notes      String?
-  doneAt     DateTime?
   status     TaskStatus @default(TODO)
-  leadId     String?
-  companyId  String?
   contactId  String?
-  assigneeId String?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  assignee   User?     @relation(fields: [assigneeId], references: [id])
-  lead       Lead?     @relation(fields: [leadId], references: [id])
-  company    Company?  @relation(fields: [companyId], references: [id])
-  contact    Contact?  @relation(fields: [contactId], references: [id])
+  assignee   User?      @relation(fields: [assigneeId], references: [id])
+  company    Company?   @relation(fields: [companyId], references: [id])
+  contact    Contact?   @relation(fields: [contactId], references: [id])
+  lead       Lead?      @relation(fields: [leadId], references: [id])
 
   @@index([dueAt])
   @@index([doneAt])
@@ -446,15 +447,15 @@ model FollowUp {
   completedAt DateTime?
   leadId      String?
   ownerId     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   companyId   String?
   noteId      String?
   type        String    @default("TASK")
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  lead        Lead?     @relation(fields: [leadId], references: [id])
-  owner       User?     @relation(fields: [ownerId], references: [id])
   company     Company?  @relation(fields: [companyId], references: [id])
+  lead        Lead?     @relation(fields: [leadId], references: [id])
   note        Note?     @relation(fields: [noteId], references: [id])
+  owner       User?     @relation(fields: [ownerId], references: [id])
 
   @@index([dueAt])
   @@index([completedAt])

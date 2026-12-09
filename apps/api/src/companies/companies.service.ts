@@ -114,7 +114,7 @@ export class CompaniesService {
       data.ownerName = String(dto.ownerName ?? "").trim().replace(/\s+/g, " ") || null;
       data.ownerId = null;
     }
-    if (user && !isAdmin(user)) data.ownerId = user.sub;
+    if (user) data.ownerId = user.sub;
     await this.validateParent(undefined, data.parentCompanyId);
     const latest = await this.prisma.company.aggregate({ _max: { accountNumber: true } });
     const accountNumber = (latest._max.accountNumber ?? 0) + 1;
@@ -124,7 +124,7 @@ export class CompaniesService {
   async update(id: string, dto: CompanyDto, user?: AccessUser) {
     const data = this.normalize(dto);
     await this.findOne(id, user);
-    if (user && !isAdmin(user)) data.ownerId = user.sub;
+    if (user) data.ownerId = user.sub;
     await this.validateParent(id, data.parentCompanyId);
     // PATCH requests from the detail header only contain one editable field.
     // Do not let normalize()'s create-time defaults overwrite omitted values.
@@ -136,7 +136,7 @@ export class CompaniesService {
 
     if (dto.ownerName !== undefined) {
       (data as Record<string, unknown>).ownerName = String(dto.ownerName ?? "").trim().replace(/\s+/g, " ") || null;
-      if (!user || isAdmin(user)) data.ownerId = null;
+      if (user) data.ownerId = user.sub;
     }
     return this.prisma.company.update({ where: { id }, data, include: this.include });
   }

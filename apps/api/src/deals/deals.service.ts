@@ -68,7 +68,7 @@ export class DealsService {
     if (typeof body.name !== "string" || !body.name.trim()) throw new BadRequestException("Deal name is required");
     if (typeof body.companyId !== "string" || !body.companyId.trim()) throw new BadRequestException("Company is required");
     await this.validateCompany(body.companyId);
-    const result = await this.prisma.deal.create({ data: await this.data({ ...body, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }) as any, include: { owner: true, contact: true, company: true } });
+    const result = await this.prisma.deal.create({ data: await this.data({ ...body, ownerId: user.sub }) as any, include: { owner: true, contact: true, company: true } });
     this.invalidateCache();
     return result;
   }
@@ -76,7 +76,7 @@ export class DealsService {
   async update(id: string, body: Record<string, unknown>, user: AccessUser) {
     const existing = await this.prisma.deal.findUnique({ where: { id }, select: { ownerId: true } });
     if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Deal not found");
-    if (!isAdmin(user)) body = { ...body, ownerId: user.sub };
+    body = { ...body, ownerId: user.sub };
     if (body.companyId !== undefined) {
       if (typeof body.companyId !== "string" || !body.companyId.trim()) throw new BadRequestException("Company is required");
       await this.validateCompany(body.companyId);

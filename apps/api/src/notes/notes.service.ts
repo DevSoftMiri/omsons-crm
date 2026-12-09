@@ -15,12 +15,12 @@ export class NotesService {
 
   async list(query: Record<string, string>, user: AccessUser) {
     const companyId = query.companyId;
-    const data = await this.prisma.note.findMany({ where: { companyId, ...(isAdmin(user) ? {} : { authorId: user.sub }) }, orderBy: { createdAt: "desc" }, include: this.include });
+    const data = await this.prisma.note.findMany({ where: { companyId, authorId: user.sub }, orderBy: { createdAt: "desc" }, include: this.include });
     return { data, page: 1, limit: data.length, total: data.length };
   }
 
   async find(id: string, user: AccessUser) {
-    const note = await this.prisma.note.findFirst({ where: { id, ...(isAdmin(user) ? {} : { authorId: user.sub }) }, include: this.include });
+    const note = await this.prisma.note.findFirst({ where: { id, authorId: user.sub }, include: this.include });
     if (!note) throw new NotFoundException("Note not found");
     return note;
   }

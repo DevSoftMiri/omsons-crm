@@ -25,3 +25,9 @@ export class AdminCreateUserDto {
   @IsOptional() @IsString() role?: string;
   @IsOptional() isActive?: boolean;
 }
+
+export class AdminResetPasswordDto {
+  @IsString()
+  @MinLength(8)
+  password!: string;
+}

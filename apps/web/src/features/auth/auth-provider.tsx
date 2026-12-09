@@ -8,6 +8,7 @@ export type CurrentUser = {
   email: string;
   name: string;
   roles: string[];
+  designation?: string | null;
 };
 const AuthContext = createContext<{
   user: CurrentUser | null;
@@ -122,6 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (
         !url.startsWith(API_URL) ||
         response.status !== 401 ||
+        url.endsWith("/auth/login") ||
         url.endsWith("/auth/refresh") ||
         url.endsWith("/auth/logout")
       )

@@ -49,7 +49,7 @@ export class MeetingsService {
   }
 
   async create(body: Record<string, unknown>, user: AccessUser) {
-    const meeting = await this.prisma.meeting.create({ data: await this.data({ ...body, ...(isAdmin(user) ? {} : { ownerId: user.sub }) }) as any, select });
+    const meeting = await this.prisma.meeting.create({ data: await this.data({ ...body, ownerId: user.sub }) as any, select });
     if (meeting.contactId) await this.prisma.activity.create({ data: { type: "MEETING", subject: `Meeting created: ${meeting.name}`, body: meeting.location || null, contactId: meeting.contactId, userId: meeting.ownerId || null } });
     return meeting;
   }
@@ -57,7 +57,7 @@ export class MeetingsService {
   async update(id: string, body: Record<string, unknown>, user: AccessUser) {
     const existing = await this.prisma.meeting.findUnique({ where: { id }, select: { ownerId: true } });
     if (!existing || !canAccessOwner(user, existing.ownerId)) throw new NotFoundException("Meeting not found");
-    if (!isAdmin(user)) body = { ...body, ownerId: user.sub };
+    body = { ...body, ownerId: user.sub };
     const meeting = await this.prisma.meeting.update({ where: { id }, data: await this.data(body, true) as any, select });
     if (meeting.contactId) await this.prisma.activity.create({ data: { type: "MEETING", subject: `Meeting updated: ${meeting.name}`, body: meeting.location || null, contactId: meeting.contactId, userId: meeting.ownerId || null } });
     return meeting;

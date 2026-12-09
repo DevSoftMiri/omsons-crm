@@ -3,13 +3,14 @@ import { NestFactory } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { AppModule } from "./app.module";
 import { HttpExceptionFilter } from "./common/filters/http-exception.filter";
+import cookieParser from "cookie-parser";
 
 export async function createApp() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
   app.setGlobalPrefix("api");
-  app.use(require("cookie-parser")());
+  app.use(cookieParser());
 
   const configuredOrigins = config.get(
     "CORS_ORIGIN",

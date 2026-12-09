@@ -161,7 +161,7 @@ export function UsersPage() {
         ) : null}
         {temporaryPassword ? (
           <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
-            Temporary password: <strong>{temporaryPassword}</strong>
+              New password: <strong className="select-all font-mono">{temporaryPassword}</strong>
             <p className="mt-1 text-xs">
               Copy this now. It will not be shown again.
             </p>
@@ -304,6 +304,8 @@ function UserRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetError, setResetError] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const update = async (body: Record<string, unknown>) => {
     setSaving(true);
@@ -327,15 +329,21 @@ function UserRow({
     try {
       const response = await fetch(
         `${API_URL}/users/admin/${item.id}/reset-password`,
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: newPassword }),
+        },
       );
-      if (response.ok) onPassword((await response.json()).temporaryPassword);
-      else
-        setResetError(
-          response.status === 503
-            ? "CRM API is unavailable. Please start the API service and try again."
-            : "Password reset failed. Please try again.",
-        );
+      if (response.ok) {
+        onPassword(newPassword);
+        setNewPassword("");
+        setConfirmPassword("");
+        setConfirmReset(false);
+      } else {
+        const body = await response.json().catch(() => ({}));
+        setResetError(response.status === 503 ? "CRM API is unavailable. Please start the API service and try again." : body.message || "Password reset failed. Please try again.");
+      }
     } catch {
       setResetError(
         "CRM API is unavailable. Please start the API service and try again.",
@@ -400,12 +408,18 @@ function UserRow({
           <div className="fixed inset-0 z-[110] grid place-items-center bg-black/40 p-4">
             <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
               <h3 className="text-lg font-bold text-[#213343]">
-                Reset password?
+                Set a new password
               </h3>
               <p className="mt-2 text-sm text-[#516f90]">
-                Reset the password for <strong>{item.name}</strong> (
-                {item.email})?
+                Set a password for <strong>{item.name}</strong>. Share it with the user securely.
               </p>
+              <label className="mt-4 block text-sm font-semibold text-[#213343]">New password
+                <input autoFocus type="password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20" placeholder="At least 8 characters" />
+              </label>
+              <label className="mt-3 block text-sm font-semibold text-[#213343]">Confirm password
+                <input type="password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20" placeholder="Enter it again" />
+              </label>
+              {newPassword && confirmPassword && newPassword !== confirmPassword ? <p className="mt-2 text-xs text-red-600">Passwords do not match.</p> : null}
               <div className="mt-5 flex justify-end gap-2">
                 <button
                   className="rounded border px-4 py-2"
@@ -415,14 +429,15 @@ function UserRow({
                   Cancel
                 </button>
                 <button
-                  className="rounded bg-[#006b70] px-4 py-2 text-white"
+                  className="rounded bg-[#006b70] px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50"
                   type="button"
+                  disabled={newPassword.length < 8 || newPassword !== confirmPassword}
                   onClick={() => {
-                    setConfirmReset(false);
+                    if (newPassword.length < 8 || newPassword !== confirmPassword) return;
                     void reset();
                   }}
                 >
-                  Reset password
+                  Save password
                 </button>
               </div>
             </div>
@@ -604,7 +619,17 @@ function CreateUserForm({
         className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl"
         onSubmit={submit}
       >
-        <h2 className="text-xl font-bold">Create user</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold">Create user</h2>
+          <button
+            className="rounded-lg p-1 text-2xl leading-none text-[#718096] hover:bg-slate-100 hover:text-[#213343]"
+            type="button"
+            aria-label="Close create user form"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
         <div className="mt-4 grid gap-3">
           <input
             className="rounded border p-3"

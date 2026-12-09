@@ -12,11 +12,12 @@
     "start": "node dist/main.js",
     "lint": "eslint \"src/**/*.ts\"",
     "typecheck": "tsc --noEmit",
+    "test:tasks": "tsx --test test/tasks-dates.test.ts",
     "prisma:generate": "prisma generate",
-    "prisma:migrate": "prisma migrate dev"
-    ,"seed": "node prisma/seed.js"
-    ,"seed:products": "node prisma/seed-products.js"
-    ,"contacts:delete-all": "node prisma/delete-all-contacts.js"
+    "prisma:migrate": "prisma migrate dev",
+    "seed": "node prisma/seed.js",
+    "seed:products": "node prisma/seed-products.js",
+    "contacts:delete-all": "node prisma/delete-all-contacts.js"
   },
   "dependencies": {
     "@nestjs/bullmq": "^10.2.3",
@@ -29,11 +30,11 @@
     "@nestjs/swagger": "^7.4.2",
     "@prisma/client": "^5.20.0",
     "@vercel/node": "^5.3.0",
-    "cookie-parser": "^1.4.7",
     "bcrypt": "^5.1.1",
     "bullmq": "^5.13.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "cookie-parser": "^1.4.7",
     "ioredis": "^5.4.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",

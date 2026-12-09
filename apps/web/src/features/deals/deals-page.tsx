@@ -654,6 +654,7 @@ function CreateDealModal({
   const [contactSearch, setContactSearch] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
   const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactsError, setContactsError] = useState('');
   const lineItemRef = useRef<HTMLDivElement>(null);
   const companyRef = useRef<HTMLDivElement>(null);
   const contactRef = useRef<HTMLDivElement>(null);
@@ -666,20 +667,31 @@ function CreateDealModal({
       setContactSearch('');
       setContactOpen(false);
       setSelectedContactId('');
+      setContactsError('');
       return;
     }
     setContactsLoading(true);
+    setContactsError('');
     void fetch(
-      `${API_URL}/contacts?companyId=${encodeURIComponent(selectedCompanyId)}`,
+      `${API_URL}/contacts?companyId=${encodeURIComponent(selectedCompanyId)}&limit=100`,
     )
-      .then((response) => response.json())
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error('Unable to load contacts');
+        return payload;
+      })
       .then((payload: unknown) => {
         const records = Array.isArray(payload)
           ? payload
           : (payload as { data?: unknown })?.data;
         setContacts(Array.isArray(records) ? (records as ContactOption[]) : []);
       })
-      .catch(() => setContacts([]))
+      .catch((loadError) => {
+        setContacts([]);
+        setContactsError(
+          loadError instanceof Error ? loadError.message : 'Unable to load contacts',
+        );
+      })
       .finally(() => setContactsLoading(false));
   }, [selectedCompanyId, setSelectedContactId]);
   useEffect(() => {
@@ -1074,7 +1086,7 @@ function CreateDealModal({
                   ))}
                   {!contactMatches.length && !contactsLoading ? (
                     <p className="px-3 py-2 text-sm text-[#718096]">
-                      No contacts for this company
+                      {contactsError || 'No contacts for this company'}
                     </p>
                   ) : null}
                 </div>

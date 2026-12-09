@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
+import { AccessUser, canAccessOwner, visibleOwnerIds } from "../common/access-scope";
 
 const parseActivityDate = (value: unknown) => {
   const raw = String(value);
@@ -25,8 +25,17 @@ export class TasksService {
     });
   }
 
+  async reminders(user: AccessUser) {
+    return this.prisma.task.findMany({
+      where: { assigneeId: { in: visibleOwnerIds(user) }, doneAt: null, reminderAt: { lte: new Date() } },
+      select: { id: true, title: true, dueAt: true, reminderAt: true, company: { select: { id: true, name: true } } },
+      orderBy: { reminderAt: "desc" },
+      take: 25,
+    });
+  }
+
   async create(body: Record<string, unknown>, user: AccessUser) {
-    const data = await this.data({ ...body, ...(isAdmin(user) ? {} : { assigneeId: user.sub }) });
+    const data = await this.data({ ...body, assigneeId: body.assigneeId || user.sub }, false, user);
     const task = await this.prisma.task.create({ data: data as any, include: this.include });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task created: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
@@ -35,8 +44,7 @@ export class TasksService {
   async update(id: string, body: Record<string, unknown>, user: AccessUser) {
     const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true } });
     if (!existing || !canAccessOwner(user, existing.assigneeId)) throw new NotFoundException("Task not found");
-    if (!isAdmin(user)) body = { ...body, assigneeId: user.sub };
-    const data = await this.data(body, true);
+    const data = await this.data(body, true, user);
     const task = await this.prisma.task.update({ where: { id }, data: data as any, include: this.include });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task updated: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
@@ -48,7 +56,7 @@ export class TasksService {
     return this.prisma.task.delete({ where: { id } });
   }
 
-  private async data(body: Record<string, unknown>, partial = false) {
+  private async data(body: Record<string, unknown>, partial = false, user?: AccessUser) {
     if (!partial && (typeof body.title !== "string" || !body.title.trim())) {
       throw new BadRequestException("Task title is required");
     }
@@ -81,16 +89,27 @@ export class TasksService {
       else {
         const assignee = await this.prisma.user.findUnique({ where: { id: String(body.assigneeId) }, select: { id: true } });
         if (!assignee) throw new BadRequestException("Selected assignee was not found");
+        if (user && assignee.id !== user.sub && !user.scopeIds?.includes(assignee.id)) throw new BadRequestException("You can assign tasks only to yourself or someone below you");
         data.assigneeId = assignee.id;
       }
     }
     if (body.priority !== undefined) data.priority = body.priority === null || body.priority === "" || body.priority === "NONE" ? null : body.priority;
-    if (body.dueAt !== undefined) data.dueAt = body.dueAt ? parseActivityDate(body.dueAt) : null;
+    if (body.dueAt !== undefined) {
+      data.dueAt = body.dueAt ? parseActivityDate(body.dueAt) : null;
+      if (data.dueAt instanceof Date && Number.isNaN(data.dueAt.getTime())) throw new BadRequestException("Due date is invalid");
+      if (data.dueAt instanceof Date && data.dueAt.getTime() <= Date.now()) throw new BadRequestException("Due date must be in the future");
+    }
     if (body.reminderAt !== undefined) {
       if (!body.reminderAt) data.reminderAt = null;
       else if (/^\d+$/.test(String(body.reminderAt)) && data.dueAt instanceof Date) data.reminderAt = new Date(data.dueAt.getTime() - Number(body.reminderAt) * 60_000);
       else data.reminderAt = parseActivityDate(body.reminderAt);
+      const reminder = data.reminderAt as Date;
+      const due = (data.dueAt as Date | undefined) ?? undefined;
+      if (Number.isNaN(reminder.getTime())) throw new BadRequestException("Reminder date is invalid");
+      if (reminder.getTime() <= Date.now()) throw new BadRequestException("A reminder cannot be scheduled in the past");
+      if (due && reminder.getTime() > due.getTime()) throw new BadRequestException("A reminder must be at or before the task due time");
     }
+    if (data.status === "COMPLETED" || data.doneAt) data.reminderAt = null;
     if (body.doneAt !== undefined && body.status === undefined) {
       data.doneAt = body.doneAt ? new Date(String(body.doneAt)) : null;
       data.status = body.doneAt ? "COMPLETED" : "TODO";

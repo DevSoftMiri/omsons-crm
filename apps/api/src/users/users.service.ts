@@ -50,6 +50,47 @@ export class UsersService {
     };
   }
 
+  async assignable(userId: string, roles: string[] = []) {
+    const users = await this.prisma.user.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        designation: true,
+        managerId: true,
+        roles: { select: { role: { select: { name: true } } } },
+      },
+    });
+    if (roles.some((role) => role.toLowerCase() === "admin"))
+      return [
+        users.find((user) => user.id === userId),
+        ...users.filter(
+          (user) =>
+            user.id !== userId &&
+            !user.roles.some(
+              (item) => item.role.name.toLowerCase() === "admin",
+            ),
+        ),
+      ].filter(Boolean);
+    const children = new Map<string, typeof users>();
+    for (const user of users)
+      if (user.managerId)
+        children.set(user.managerId, [
+          ...(children.get(user.managerId) ?? []),
+          user,
+        ]);
+    const result: typeof users = [];
+    const queue = [userId];
+    while (queue.length) {
+      const parent = queue.shift()!;
+      const reports = children.get(parent) ?? [];
+      result.push(...reports);
+      queue.push(...reports.map((report) => report.id));
+    }
+    const self = users.find((user) => user.id === userId);
+    return self ? [self, ...result] : result;
+  }
+
   async findOne(id: string) {
     return this.prisma.user.findUnique({
       where: { id },
@@ -231,15 +272,21 @@ export class UsersService {
     return { ...user, passwordHash: undefined };
   }
 
-  async resetPassword(id: string) {
-    const temporaryPassword = crypto.randomBytes(9).toString("base64url");
+  async resetPassword(id: string, password: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!user) throw new NotFoundException("User not found");
+    if (password.trim() !== password)
+      throw new BadRequestException("Password cannot start or end with spaces");
     await this.prisma.user.update({
       where: { id },
       data: {
-        passwordHash: await bcrypt.hash(temporaryPassword, 12),
+        passwordHash: await bcrypt.hash(password, 12),
         refreshTokenHash: null,
       },
     });
-    return { temporaryPassword };
+    return { message: "Password updated successfully" };
   }
 }

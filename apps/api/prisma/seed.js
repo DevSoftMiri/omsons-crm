@@ -50,11 +50,15 @@ async function main() {
   await prisma.userRole.upsert({ where: { userId_roleId: { userId: user.id, roleId: adminRole.id } }, update: {}, create: { userId: user.id, roleId: adminRole.id } });
   const raviEmail = "ravi@omsonsnsi.com";
   const raviPasswordHash = await bcrypt.hash(raviEmail, 12);
-  const ravi = await prisma.user.upsert({ where: { email: raviEmail }, update: { name: "RAVINDER SHARMA", passwordHash: raviPasswordHash, isActive: true }, create: { email: raviEmail, name: "RAVINDER SHARMA", passwordHash: raviPasswordHash, isActive: true } });
+  const ravi = await prisma.user.upsert({ where: { email: raviEmail }, update: { name: "RAVINDER SHARMA", designation: "Admin", passwordHash: raviPasswordHash, isActive: true }, create: { email: raviEmail, name: "RAVINDER SHARMA", designation: "Admin", passwordHash: raviPasswordHash, isActive: true } });
   await prisma.userRole.upsert({ where: { userId_roleId: { userId: ravi.id, roleId: adminRole.id } }, update: {}, create: { userId: ravi.id, roleId: adminRole.id } });
-  const main = await prisma.company.upsert({ where: { id: "seed-main-company" }, update: { name: "Head Office" }, create: { id: "seed-main-company", accountNumber: 1000001, name: "Head Office", industry: "Technology", country: "India", regions: ["North", "West"], ownerId: user.id } });
-  const sub = await prisma.company.upsert({ where: { id: "seed-sub-company" }, update: { parentCompanyId: main.id }, create: { id: "seed-sub-company", accountNumber: 1000002, name: "Acme Manufacturing", industry: "Manufacturing", country: "India", regions: ["South"], parentCompanyId: main.id, ownerId: user.id } });
-  await prisma.deal.upsert({ where: { id: "seed-deal" }, update: { companyId: main.id, contactId: null }, create: { id: "seed-deal", name: "Acme Expansion", companyId: main.id, contactId: null, amount: 250000 } });
-  console.log(`Seeded ${main.name}, ${sub.name}, and admin user ${user.email}`);
+  // Do not create demo deals. Remove the legacy seeded deal if it exists so a
+  // fresh seed correctly shows an empty Deals page until a real deal is added.
+  await prisma.deal.deleteMany({
+    where: { OR: [{ id: "seed-deal" }, { name: "Acme Expansion" }] },
+  });
+  // Remove the legacy demo accounts used by the original seed.
+  await prisma.company.deleteMany({ where: { id: { in: ["seed-main-company", "seed-sub-company"] } } });
+  console.log(`Seeded admin user ${user.email}`);
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());
