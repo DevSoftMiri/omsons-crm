@@ -161,7 +161,10 @@ export function UsersPage() {
         ) : null}
         {temporaryPassword ? (
           <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
-              New password: <strong className="select-all font-mono">{temporaryPassword}</strong>
+            New password:{" "}
+            <strong className="select-all font-mono">
+              {temporaryPassword}
+            </strong>
             <p className="mt-1 text-xs">
               Copy this now. It will not be shown again.
             </p>
@@ -342,7 +345,11 @@ function UserRow({
         setConfirmReset(false);
       } else {
         const body = await response.json().catch(() => ({}));
-        setResetError(response.status === 503 ? "CRM API is unavailable. Please start the API service and try again." : body.message || "Password reset failed. Please try again.");
+        setResetError(
+          response.status === 503
+            ? "CRM API is unavailable. Please start the API service and try again."
+            : body.message || "Password reset failed. Please try again.",
+        );
       }
     } catch {
       setResetError(
@@ -361,7 +368,15 @@ function UserRow({
         {item.manager?.name || "No manager assigned"}
       </td>
       <td className="px-4 py-3">
-        {item.roles.map((role) => role.role.name).join(", ")}
+        {[
+          ...new Set(
+            item.roles.map((role) =>
+              role.role.name.trim().toLowerCase() === "admin"
+                ? "Admin"
+                : role.role.name.trim(),
+            ),
+          ),
+        ].join(", ")}
       </td>
       <td className="px-4 py-3">
         <button
@@ -411,15 +426,39 @@ function UserRow({
                 Set a new password
               </h3>
               <p className="mt-2 text-sm text-[#516f90]">
-                Set a password for <strong>{item.name}</strong>. Share it with the user securely.
+                Set a password for <strong>{item.name}</strong>. Share it with
+                the user securely.
               </p>
-              <label className="mt-4 block text-sm font-semibold text-[#213343]">New password
-                <input autoFocus type="password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20" placeholder="At least 8 characters" />
+              <label className="mt-4 block text-sm font-semibold text-[#213343]">
+                New password
+                <input
+                  autoFocus
+                  type="password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20"
+                  placeholder="At least 8 characters"
+                />
               </label>
-              <label className="mt-3 block text-sm font-semibold text-[#213343]">Confirm password
-                <input type="password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20" placeholder="Enter it again" />
+              <label className="mt-3 block text-sm font-semibold text-[#213343]">
+                Confirm password
+                <input
+                  type="password"
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  className="mt-1 h-11 w-full rounded-lg border border-[#cbd6e2] px-3 font-normal outline-none focus:border-[#006b70] focus:ring-2 focus:ring-[#006b70]/20"
+                  placeholder="Enter it again"
+                />
               </label>
-              {newPassword && confirmPassword && newPassword !== confirmPassword ? <p className="mt-2 text-xs text-red-600">Passwords do not match.</p> : null}
+              {newPassword &&
+              confirmPassword &&
+              newPassword !== confirmPassword ? (
+                <p className="mt-2 text-xs text-red-600">
+                  Passwords do not match.
+                </p>
+              ) : null}
               <div className="mt-5 flex justify-end gap-2">
                 <button
                   className="rounded border px-4 py-2"
@@ -431,9 +470,15 @@ function UserRow({
                 <button
                   className="rounded bg-[#006b70] px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50"
                   type="button"
-                  disabled={newPassword.length < 8 || newPassword !== confirmPassword}
+                  disabled={
+                    newPassword.length < 8 || newPassword !== confirmPassword
+                  }
                   onClick={() => {
-                    if (newPassword.length < 8 || newPassword !== confirmPassword) return;
+                    if (
+                      newPassword.length < 8 ||
+                      newPassword !== confirmPassword
+                    )
+                      return;
                     void reset();
                   }}
                 >

@@ -9,6 +9,7 @@ import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { industryOptions } from "./company-industries";
 import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { MeetingModal, type Meeting } from "../meetings/meetings-page";
+import { useAuth } from "@/features/auth/auth-provider";
 import { currentLocalDateTimeInput, localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 import {
   Bot,
@@ -76,6 +77,7 @@ const contacts = [
 ];
 
 export function CompanyDetailPage({ companyId = "seed-main-company" }: { companyId?: string }) {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState("Overview");
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
@@ -261,7 +263,6 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
         </section>
       </div>
-      {meetingModalOpen && company ? <MeetingModal meeting={null} users={users} contacts={company.contacts.map((contact) => ({ id: contact.id, firstName: contact.firstName, lastName: contact.lastName, email: contact.email }))} deals={company.deals.map((deal) => ({ id: deal.id, name: deal.name }))} companies={companies.map((item) => ({ id: item.id, name: item.name, parentCompanyId: item.parentCompanyId }))} initialCompanyId={company.id} initialCompanyName={company.name} onClose={() => setMeetingModalOpen(false)} onSaved={async () => { setMeetingModalOpen(false); await loadCompany(); }} /> : null}
       {noteModalOpen && company ? <CreateNoteModal company={company} users={users} onClose={() => setNoteModalOpen(false)} onSaved={async () => { setNoteModalOpen(false); await loadCompany(); }} /> : null}
       {taskModalOpen && company ? <CreateTaskModal company={company} users={users} task={editingTask} onClose={() => { setTaskModalOpen(false); setEditingTask(null); }} onSaved={async () => { setTaskModalOpen(false); setEditingTask(null); await loadCompany(); }} /> : null}
     </AppShell>

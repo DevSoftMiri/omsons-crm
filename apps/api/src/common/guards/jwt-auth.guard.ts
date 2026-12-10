@@ -9,6 +9,7 @@ import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { PrismaService } from "../../prisma/prisma.service";
+import { isMasterAdmin } from "../access-scope";
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -27,18 +28,16 @@ export class JwtAuthGuard implements CanActivate {
       ])
     )
       return true;
-    const request = context
-      .switchToHttp()
-      .getRequest<{
-        headers: { authorization?: string };
-        cookies?: Record<string, string>;
-        user?: {
-          sub: string;
-          email: string;
-          roles: string[];
-          scopeIds?: string[];
-        };
-      }>();
+    const request = context.switchToHttp().getRequest<{
+      headers: { authorization?: string };
+      cookies?: Record<string, string>;
+      user?: {
+        sub: string;
+        email: string;
+        roles: string[];
+        scopeIds?: string[];
+      };
+    }>();
     const token =
       request.headers.authorization?.replace(/^Bearer\s+/i, "") ||
       request.cookies?.omsons_access_token;
@@ -53,6 +52,7 @@ export class JwtAuthGuard implements CanActivate {
         select: {
           id: true,
           managerId: true,
+          designation: true,
           roles: { select: { role: { select: { name: true } } } },
         },
       });
@@ -63,27 +63,51 @@ export class JwtAuthGuard implements CanActivate {
             ...(children.get(item.managerId) ?? []),
             item.id,
           ]);
-      const isAdmin = payload.roles?.some(
-        (role) => role.toLowerCase() === "admin",
-      );
-      const scopeIds: string[] = isAdmin
-        ? users
-            .filter(
-              (user) =>
-                user.id !== payload.sub &&
-                !user.roles.some(
-                  (item) => item.role.name.toLowerCase() === "admin",
-                ),
-            )
-            .map((user) => user.id)
-        : [];
+      const currentUser = users.find((user) => user.id === payload.sub);
+      // Resolve role membership from the database on each request. Tokens can
+      // outlive role changes, which previously made admins behave differently.
+      const databaseRoles =
+        currentUser?.roles.map((item) => item.role.name) ?? [];
+      // Some seeded accounts carry their Admin claim in the token before a
+      // role join exists. Preserve that claim when the database has no role
+      // rows, while preferring database roles whenever they are present.
+      const roles = databaseRoles.length
+        ? databaseRoles
+        : (payload.roles ?? []);
+      if (
+        currentUser?.designation?.trim().toLowerCase() === "admin" &&
+        !roles.some((role) => role.trim().toLowerCase() === "admin")
+      ) {
+        roles.push("Admin");
+      }
+      const isAdmin =
+        roles.some((role) => role.trim().toLowerCase() === "admin") ||
+        currentUser?.designation?.trim().toLowerCase() === "admin";
+      const masterAdmin = isMasterAdmin({
+        sub: payload.sub,
+        email: payload.email,
+      });
+      const scopeIds: string[] = masterAdmin
+        ? users.filter((user) => user.id !== payload.sub).map((user) => user.id)
+        : isAdmin
+          ? users
+              .filter(
+                (user) =>
+                  user.id !== payload.sub &&
+                  !user.roles.some(
+                    (item) => item.role.name.trim().toLowerCase() === "admin",
+                  ) &&
+                  user.designation?.trim().toLowerCase() !== "admin",
+              )
+              .map((user) => user.id)
+          : [];
       const queue = isAdmin ? [] : [...(children.get(payload.sub) ?? [])];
       while (queue.length) {
         const id = queue.shift()!;
         scopeIds.push(id);
         queue.push(...(children.get(id) ?? []));
       }
-      request.user = { ...payload, scopeIds };
+      request.user = { ...payload, roles, scopeIds };
       return true;
     } catch {
       throw new UnauthorizedException("Invalid or expired access token");

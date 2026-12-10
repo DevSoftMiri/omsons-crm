@@ -36,12 +36,27 @@ const requestWithTimeout = async (
   init: RequestInit = {},
   timeoutMs = 3000,
 ) => {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timeoutId: number | undefined;
+  const timeoutResponse = new Promise<Response>((resolve) => {
+    timeoutId = window.setTimeout(
+      () =>
+        resolve(
+          new Response(
+            JSON.stringify({ message: "CRM API request timed out." }),
+            {
+              status: 503,
+              statusText: "Service Unavailable",
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+        ),
+      timeoutMs,
+    );
+  });
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await Promise.race([fetch(url, init), timeoutResponse]);
   } finally {
-    window.clearTimeout(timeout);
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
   }
 };
 
@@ -100,6 +115,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         response = await originalFetch(input, nextInit);
       } catch {
+        // Fetch may reject on API outages or cancellation. Return a quiet
+        // response so neither the auth wrapper nor background polling leaks an
+        // unhandled TypeError/AbortError into the Next runtime overlay.
         return new Response(
           JSON.stringify({
             message: `Unable to connect to the CRM API at ${API_URL}.`,
@@ -112,13 +130,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       }
       if (cacheable && response.ok) {
-        const body = await response.clone().text();
-        getCache.set(url, {
-          body,
-          expiresAt: Date.now() + GET_CACHE_TTL_MS,
-          status: response.status,
-          statusText: response.statusText,
-        });
+        try {
+          const body = await response.clone().text();
+          getCache.set(url, {
+            body,
+            expiresAt: Date.now() + GET_CACHE_TTL_MS,
+            status: response.status,
+            statusText: response.statusText,
+          });
+        } catch {
+          // Caching is optional; do not fail the request if the response body
+          // cannot be cloned or read (for example after cancellation).
+        }
       }
       if (
         !url.startsWith(API_URL) ||

@@ -24,12 +24,25 @@ import {
   StickyNote,
   ContactRound,
   UserRound,
+  FilePenLine,
+  Mail,
+  PhoneCall,
+  CalendarPlus,
 } from 'lucide-react';
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { SortMenu, type SortDirection } from '@/components/ui/sort-menu';
 import { sortRecords } from '@/components/ui/sort-records';
+import { useAuth } from '@/features/auth/auth-provider';
+import {
+  TaskFormModal,
+  type TaskFormOption,
+} from '@/features/tasks/task-form-modal';
+import {
+  MeetingModal,
+  type Option as MeetingOption,
+} from '@/features/meetings/meetings-page';
 
 type Deal = {
   id: string;
@@ -40,8 +53,36 @@ type Deal = {
   closeDate?: string | null;
   createdAt: string;
   owner?: { name: string } | null;
-  contact?: { firstName: string; lastName?: string | null } | null;
-  company?: { name: string } | null;
+  contact?: {
+    id: string;
+    firstName: string;
+    lastName?: string | null;
+    email?: string | null;
+  } | null;
+  meetings?: Array<{
+    id: string;
+    name: string;
+    activityAt: string;
+    type?: string | null;
+    outcome?: string | null;
+    owner?: { id: string; name: string } | null;
+  }>;
+  tasks?: Array<{
+    id: string;
+    title: string;
+    dueAt: string | null;
+    status: string;
+    doneAt: string | null;
+    notes?: string | null;
+    taskType: string;
+    priority?: string | null;
+    assignee?: { id: string; name: string } | null;
+  }>;
+  company?: {
+    id: string;
+    name: string;
+    owner?: { id: string; name: string } | null;
+  } | null;
   dealType?: string | null;
   priority?: string;
   probability?: number | null;
@@ -102,6 +143,12 @@ type DealLineItem = {
   total: number;
 };
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+const todayDateInput = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const isAbortError = (error: unknown) =>
+  error instanceof Error && error.name === 'AbortError';
 
 const dealSortOptions = [
   { value: 'name', label: 'Lead name' },
@@ -123,6 +170,7 @@ const dealSortOptions = [
 ];
 
 export function DealsPage() {
+  const { user } = useAuth();
   const searchParams = useSearchParams();
   const companyId = searchParams.get('companyId') ?? '';
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -140,8 +188,12 @@ export function DealsPage() {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [dealsLoading, setDealsLoading] = useState(true);
   const [dealsRefreshing, setDealsRefreshing] = useState(false);
-  const [taskOpen, setTaskOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [activityForm, setActivityForm] = useState<
+    'task' | 'note' | 'call' | 'email' | 'meeting' | null
+  >(null);
+  const [activityDeal, setActivityDeal] = useState<Deal | null>(null);
+  const [assignableUsers, setAssignableUsers] = useState<TaskFormOption[]>([]);
+  const [activityContacts, setActivityContacts] = useState<MeetingOption[]>([]);
   const [createError, setCreateError] = useState('');
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [sortBy, setSortBy] = useState('name');
@@ -186,6 +238,45 @@ export function DealsPage() {
       )
       .finally(() => setCompaniesLoading(false));
   }, []);
+  useEffect(() => {
+    void Promise.all([
+      fetch(`${API_URL}/users/assignable`, { cache: 'no-store' }),
+      fetch(`${API_URL}/contacts?limit=100`, { cache: 'no-store' }),
+    ])
+      .then(async ([userResponse, contactResponse]) => {
+        const [userPayload, contactPayload] = await Promise.all([
+          userResponse.json().catch(() => []),
+          contactResponse.json().catch(() => []),
+        ]);
+        const asList = (payload: unknown) =>
+          Array.isArray(payload)
+            ? payload
+            : Array.isArray((payload as { data?: unknown })?.data)
+              ? (payload as { data: unknown[] }).data
+              : [];
+        const assignable = asList(userPayload) as TaskFormOption[];
+        if (user && !assignable.some((option) => option.id === user.id)) {
+          assignable.unshift({
+            id: user.id,
+            name: user.name,
+            designation: user.designation,
+          });
+        }
+        setAssignableUsers(assignable);
+        setActivityContacts(asList(contactPayload) as MeetingOption[]);
+      })
+      .catch(() => {
+        setAssignableUsers([]);
+        setActivityContacts([]);
+      });
+  }, [user]);
+  const openActivityForm = (
+    kind: NonNullable<typeof activityForm>,
+    deal: Deal,
+  ) => {
+    setActivityDeal(deal);
+    setActivityForm(kind);
+  };
   const loadDeals = useCallback(
     async (pipelineName?: string, signal?: AbortSignal) => {
       if (deals.length) setDealsRefreshing(true);
@@ -195,8 +286,10 @@ export function DealsPage() {
           `${API_URL}/deals?${new URLSearchParams({ ...(pipelineName ? { pipeline: pipelineName } : {}), ...(companyId ? { companyId } : {}) }).toString()}`,
           { signal },
         );
+        if (signal?.aborted) return;
         if (!response.ok) return;
         const payload = (await response.json()) as unknown;
+        if (signal?.aborted) return;
         const records = Array.isArray(payload)
           ? (payload as Deal[])
           : Array.isArray((payload as { data?: unknown })?.data)
@@ -205,8 +298,7 @@ export function DealsPage() {
         setDeals(records);
         setDealCount(records.length);
       } catch (caught) {
-        if (caught instanceof DOMException && caught.name === 'AbortError')
-          return;
+        if (signal?.aborted || isAbortError(caught)) return;
         /* API may be unavailable while the web app is running alone. */
       } finally {
         if (!signal?.aborted) {
@@ -237,15 +329,13 @@ export function DealsPage() {
       .catch(() => setPipelines([]));
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    void loadDeals(selectedPipeline?.name, controller.signal);
-    return () => controller.abort();
+    void loadDeals(selectedPipeline?.name);
   }, [loadDeals, selectedPipeline?.name]);
   const sortedDeals = useMemo(
     () =>
       sortRecords(deals, sortBy, sortDirection, (deal, key) =>
         key === 'owner'
-          ? deal.owner?.name
+          ? deal.company?.owner?.name ?? deal.owner?.name
           : key === 'company'
             ? deal.company?.name
             : key === 'contact'
@@ -475,8 +565,11 @@ export function DealsPage() {
             // immediately put cards back in alphabetical/property order after a drop.
             deals={deals}
             onCreateDeal={() => setCreateOpen(true)}
-            onCreateTask={() => setTaskOpen(true)}
-            onCreateNote={() => setNoteOpen(true)}
+            onCreateTask={(deal) => openActivityForm('task', deal)}
+            onCreateNote={(deal) => openActivityForm('note', deal)}
+            onCreateCall={(deal) => openActivityForm('call', deal)}
+            onCreateEmail={(deal) => openActivityForm('email', deal)}
+            onCreateMeeting={(deal) => openActivityForm('meeting', deal)}
             onDealsChange={setDeals}
             stages={selectedPipeline?.stages ?? []}
             onDealWon={() => setConfettiKey((key) => key + 1)}
@@ -515,11 +608,14 @@ export function DealsPage() {
           companies={companies}
           companiesLoading={companiesLoading}
           companiesError={companiesError}
+          currentUserName={user?.name ?? ''}
           selectedCompanyId={selectedCompanyId}
           setSelectedCompanyId={setSelectedCompanyId}
           selectedContactId={selectedContactId}
           setSelectedContactId={setSelectedContactId}
           pipeline={selectedPipeline}
+          pipelines={pipelines}
+          onPipelineChange={(id) => setSelectedPipelineId(id)}
           onCancel={() => {
             setCreateError('');
             setCreateOpen(false);
@@ -529,6 +625,7 @@ export function DealsPage() {
             pipelineId,
             stageId,
             companyId,
+            closeDate,
             createAnother = false,
           ) => {
             if (!dealName.trim()) return;
@@ -552,6 +649,7 @@ export function DealsPage() {
                   pipelineId,
                   stageId,
                   companyId,
+                  closeDate,
                   contactId: selectedContactId || null,
                 }),
               });
@@ -578,8 +676,91 @@ export function DealsPage() {
           }}
         />
       ) : null}
-      {taskOpen ? <TaskModal onClose={() => setTaskOpen(false)} /> : null}
-      {noteOpen ? <NoteModal onClose={() => setNoteOpen(false)} /> : null}
+      {activityForm === 'task' && activityDeal?.company ? (
+        <TaskFormModal
+          company={{
+            id: activityDeal.company.id,
+            name: activityDeal.company.name,
+          }}
+          contactId={activityDeal.contact?.id ?? ''}
+          companies={companies}
+          users={assignableUsers}
+          currentUserId={user?.id}
+          mode="company"
+          onClose={() => setActivityForm(null)}
+          onSaved={async (savedTask) => {
+            if (savedTask) {
+              setDeals((current) =>
+                current.map((deal) =>
+                  deal.id === activityDeal.id
+                    ? {
+                        ...deal,
+                        tasks: [
+                          savedTask as NonNullable<Deal['tasks']>[number],
+                          ...(deal.tasks ?? []).filter(
+                            (task) => task.id !== savedTask.id,
+                          ),
+                        ],
+                      }
+                    : deal,
+                ),
+              );
+            }
+            setActivityForm(null);
+          }}
+        />
+      ) : null}
+      {activityForm === 'note' && activityDeal?.company ? (
+        <NoteModal
+          companyId={activityDeal.company.id}
+          companyName={activityDeal.company.name}
+          onClose={() => setActivityForm(null)}
+          onSaved={() => setActivityForm(null)}
+        />
+      ) : null}
+      {(activityForm === 'call' || activityForm === 'email') &&
+      activityDeal?.contact ? (
+        <LogContactActivityModal
+          type={activityForm === 'call' ? 'CALL' : 'EMAIL'}
+          contact={activityDeal.contact}
+          onClose={() => setActivityForm(null)}
+          onSaved={() => setActivityForm(null)}
+        />
+      ) : null}
+      {activityForm === 'meeting' && activityDeal?.company ? (
+        <MeetingModal
+          meeting={null}
+          users={assignableUsers}
+          contacts={activityContacts}
+          deals={deals}
+          companies={companies}
+          currentUserId={user?.id}
+          initialCompanyId={activityDeal.company.id}
+          initialCompanyName={activityDeal.company.name}
+          initialContactId={activityDeal.contact?.id ?? ''}
+          onClose={() => setActivityForm(null)}
+          onSaved={async (savedMeeting) => {
+            if (savedMeeting) {
+              setDeals((current) =>
+                current.map((deal) =>
+                  deal.id === activityDeal.id
+                    ? {
+                        ...deal,
+                        meetings: [
+                          savedMeeting,
+                          ...(deal.meetings ?? []).filter(
+                            (meeting) => meeting.id !== savedMeeting.id,
+                          ),
+                        ],
+                      }
+                    : deal,
+                ),
+              );
+            }
+            setActivityForm(null);
+          }}
+        />
+      ) : null}
       {pipelineManagerOpen ? (
         <PipelineManager
           pipelines={pipelines}
@@ -603,11 +784,14 @@ function CreateDealModal({
   companies,
   companiesLoading,
   companiesError,
+  currentUserName,
   selectedCompanyId,
   setSelectedCompanyId,
   selectedContactId,
   setSelectedContactId,
   pipeline,
+  pipelines,
+  onPipelineChange,
   onCancel,
   onCreate,
   error,
@@ -619,6 +803,7 @@ function CreateDealModal({
   companies: CompanyOption[];
   companiesLoading: boolean;
   companiesError: string;
+  currentUserName: string;
   selectedCompanyId: string;
   setSelectedCompanyId: (value: string) => void;
   selectedContactId: string;
@@ -629,10 +814,13 @@ function CreateDealModal({
     pipelineId: string,
     stageId: string,
     companyId: string,
+    closeDate: string,
     createAnother?: boolean,
   ) => Promise<void> | void;
   error?: string;
   pipeline?: Pipeline;
+  pipelines: Pipeline[];
+  onPipelineChange: (id: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
@@ -647,6 +835,7 @@ function CreateDealModal({
   const [lineItemError, setLineItemError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [stageId, setStageId] = useState('');
+  const [closeDate, setCloseDate] = useState('');
   const [companySearch, setCompanySearch] = useState('');
   const [companyOpen, setCompanyOpen] = useState(false);
   const [companyError, setCompanyError] = useState('');
@@ -689,7 +878,9 @@ function CreateDealModal({
       .catch((loadError) => {
         setContacts([]);
         setContactsError(
-          loadError instanceof Error ? loadError.message : 'Unable to load contacts',
+          loadError instanceof Error
+            ? loadError.message
+            : 'Unable to load contacts',
         );
       })
       .finally(() => setContactsLoading(false));
@@ -702,6 +893,10 @@ function CreateDealModal({
       setStageId(availableStages[0].id);
     }
   }, [availableStages, stageId]);
+  const onSelectPipeline = (id: string) => {
+    onPipelineChange(id);
+    setStageId('');
+  };
   useEffect(() => {
     fetch(`${API_URL}/products`)
       .then((response) => response.json())
@@ -806,13 +1001,13 @@ function CreateDealModal({
   const money = (value: number) =>
     `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
   const field = (label: string, children: React.ReactNode) => (
-    <label className="block text-sm font-semibold text-[#213343]">
-      <span className="mb-1.5 block">{label}</span>
+    <label className="block text-xs font-semibold text-[#213343]">
+      <span className="mb-1 block">{label}</span>
       {children}
     </label>
   );
   const input =
-    'h-10 w-full rounded-lg border border-[#b8c5d1] bg-white px-3 text-sm outline-none focus:border-[#005c5f]';
+    'h-9 w-full rounded-lg border border-[#b8c5d1] bg-white px-3 text-sm outline-none focus:border-[#005c5f]';
   return (
     <div
       className="fixed inset-0 z-50 flex h-dvh items-center justify-center overflow-hidden bg-black/30 p-2 sm:p-4"
@@ -835,12 +1030,18 @@ function CreateDealModal({
             setSubmitting(false);
             return;
           }
+          if (closeDate && closeDate < todayDateInput()) {
+            window.alert('Close date cannot be earlier than today.');
+            setSubmitting(false);
+            return;
+          }
           try {
             await onCreate(
               lineItems,
               pipeline.id,
               stageId,
               selectedCompanyId,
+              closeDate,
               false,
             );
           } finally {
@@ -851,6 +1052,17 @@ function CreateDealModal({
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1e7ed] px-4 py-3 sm:px-6 sm:py-4">
           <h2 className="text-xl font-semibold">Create Deal</h2>
           <div className="flex items-center gap-4">
+            <div className="hidden rounded-lg border border-[#dbe4ed] bg-[#f7f9fb] px-3 py-1.5 text-right sm:block">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#718096]">
+                Lead owner
+              </span>
+              <span
+                className="block max-w-40 truncate text-sm font-semibold text-[#213343]"
+                title={currentUserName}
+              >
+                {currentUserName || 'Current user'}
+              </span>
+            </div>
             <button
               className="rounded-lg border border-[#b8c5d1] px-3 py-2 text-sm font-semibold text-[#005c5f]"
               onClick={() => setEditing((value) => !value)}
@@ -879,8 +1091,8 @@ function CreateDealModal({
             {error}
           </div>
         ) : null}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
-          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 [scrollbar-width:thin] sm:px-6 sm:py-3">
+          <div className="grid min-w-0 gap-1.5 sm:grid-cols-2">
             {field(
               'Lead name',
               <input
@@ -992,10 +1204,17 @@ function CreateDealModal({
             </div>
             {field(
               'Pipeline',
-              <select className={input} value={pipeline?.id ?? ''} disabled>
-                <option value={pipeline?.id}>
-                  {pipeline?.name ?? 'Select pipeline'}
-                </option>
+              <select
+                className={input}
+                value={pipeline?.id ?? ''}
+                onChange={(event) => onSelectPipeline(event.target.value)}
+                required
+              >
+                {pipelines.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
               </select>,
             )}
             {field(
@@ -1023,7 +1242,16 @@ function CreateDealModal({
                 onChange={(event) => setDealAmount(event.target.value)}
               />,
             )}
-            {field('Close date', <input className={input} type="date" />)}
+            {field(
+              'Close date',
+              <input
+                className={input}
+                type="date"
+                min={todayDateInput()}
+                value={closeDate}
+                onChange={(event) => setCloseDate(event.target.value)}
+              />,
+            )}
             {field(
               'Lead type',
               <select className={input}>
@@ -1093,7 +1321,7 @@ function CreateDealModal({
               ) : null}
             </div>
             <div className="min-w-0 sm:col-span-2">
-              <h3 className="mb-3 text-sm font-bold">Add line item</h3>
+              <h3 className="mb-1.5 text-sm font-bold">Add line item</h3>
               <div
                 className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_120px_auto]"
                 ref={lineItemRef}
@@ -1179,7 +1407,7 @@ function CreateDealModal({
                 <p className="mt-2 text-sm text-red-600">{lineItemError}</p>
               ) : null}
               {lineItems.length > 0 ? (
-                <div className="mt-3 divide-y rounded-lg border border-[#dbe4ed]">
+                <div className="mt-2 max-h-24 divide-y overflow-y-auto rounded-lg border border-[#dbe4ed] [scrollbar-width:thin]">
                   {lineItems.map((item, index) => (
                     <div
                       className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
@@ -1243,6 +1471,10 @@ function CreateDealModal({
             disabled={submitting}
             onClick={async () => {
               if (submitting || !pipeline?.id || !stageId) return;
+              if (closeDate && closeDate < todayDateInput()) {
+                window.alert('Close date cannot be earlier than today.');
+                return;
+              }
               setSubmitting(true);
               try {
                 if (!selectedCompanyId) {
@@ -1256,6 +1488,7 @@ function CreateDealModal({
                   pipeline.id,
                   stageId,
                   selectedCompanyId,
+                  closeDate,
                   true,
                 );
               } finally {
@@ -1339,14 +1572,20 @@ function DealsBoard({
   onCreateDeal,
   onCreateTask,
   onCreateNote,
+  onCreateCall,
+  onCreateEmail,
+  onCreateMeeting,
   deals,
   onDealsChange,
   onDealWon,
   stages: pipelineStages,
 }: {
   onCreateDeal: () => void;
-  onCreateTask: () => void;
-  onCreateNote: () => void;
+  onCreateTask: (deal: Deal) => void;
+  onCreateNote: (deal: Deal) => void;
+  onCreateCall: (deal: Deal) => void;
+  onCreateEmail: (deal: Deal) => void;
+  onCreateMeeting: (deal: Deal) => void;
   deals: Deal[];
   onDealsChange: (deals: Deal[]) => void;
   onDealWon?: () => void;
@@ -1521,12 +1760,27 @@ function DealsBoard({
                   >
                     <DealCard
                       companyName={deal.company?.name ?? '--'}
+                      ownerName={
+                        deal.company?.owner?.name ??
+                        deal.owner?.name ??
+                        'No owner'
+                      }
                       name={deal.name}
+                      contactName={
+                        deal.contact
+                          ? `${deal.contact.firstName} ${deal.contact.lastName ?? ''}`.trim()
+                          : null
+                      }
                       amount={deal.amount}
                       createdAt={deal.createdAt}
                       closeDate={deal.closeDate}
-                      onCreateTask={onCreateTask}
-                      onCreateNote={onCreateNote}
+                      meetings={deal.meetings ?? []}
+                      tasks={deal.tasks ?? []}
+                      onCreateTask={() => onCreateTask(deal)}
+                      onCreateNote={() => onCreateNote(deal)}
+                      onCreateCall={() => onCreateCall(deal)}
+                      onCreateEmail={() => onCreateEmail(deal)}
+                      onCreateMeeting={() => onCreateMeeting(deal)}
                       onDragStart={(event) => {
                         event.dataTransfer.setData('deal-id', deal.id);
                         const preview = event.currentTarget.cloneNode(
@@ -2026,32 +2280,173 @@ function DealFieldTooltip({
 
 function DealCard({
   companyName,
+  ownerName,
   name,
+  contactName,
   amount,
   createdAt,
   closeDate,
+  meetings,
+  tasks,
   onDragStart,
   onCreateTask,
   onCreateNote,
+  onCreateCall,
+  onCreateEmail,
+  onCreateMeeting,
 }: {
   companyName: string;
+  ownerName: string;
   name: string;
+  contactName?: string | null;
   amount?: number | null;
   createdAt?: string | null;
   closeDate?: string | null;
+  meetings: NonNullable<Deal['meetings']>;
+  tasks: NonNullable<Deal['tasks']>;
   onDragStart: (event: React.DragEvent<HTMLElement>) => void;
   onCreateTask: () => void;
   onCreateNote: () => void;
+  onCreateCall: () => void;
+  onCreateEmail: () => void;
+  onCreateMeeting: () => void;
 }) {
   const [activityOpen, setActivityOpen] = useState(false);
+  const [activityPosition, setActivityPosition] = useState({
+    left: 12,
+    top: 12,
+  });
+  const cardRef = useRef<HTMLElement>(null);
+  const activityButtonRef = useRef<HTMLButtonElement>(null);
+  const openActivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeActivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelActivityOpen = () => {
+    if (openActivityTimer.current) clearTimeout(openActivityTimer.current);
+    openActivityTimer.current = null;
+  };
+  const cancelActivityClose = () => {
+    if (closeActivityTimer.current) clearTimeout(closeActivityTimer.current);
+    closeActivityTimer.current = null;
+  };
+  const closeActivitySoon = (delay = 350) => {
+    cancelActivityOpen();
+    cancelActivityClose();
+    closeActivityTimer.current = setTimeout(() => setActivityOpen(false), delay);
+  };
+  useEffect(
+    () => () => {
+      if (openActivityTimer.current) clearTimeout(openActivityTimer.current);
+      if (closeActivityTimer.current) clearTimeout(closeActivityTimer.current);
+    },
+    [],
+  );
+  const showActivity = () => {
+    cancelActivityOpen();
+    cancelActivityClose();
+    const rect = activityButtonRef.current?.getBoundingClientRect();
+    const card = cardRef.current?.getBoundingClientRect();
+    if (rect && card && typeof window !== 'undefined') {
+      const panelWidth = Math.min(720, window.innerWidth - 24);
+      const panelHeight = Math.min(
+        meetings.length || tasks.length ? 390 : 220,
+        window.innerHeight - 24,
+      );
+      const left =
+        window.innerWidth - card.right + 8 >= panelWidth
+          ? card.right - 8
+          : card.left - 8 >= panelWidth
+            ? card.left - panelWidth + 8
+            : Math.max(
+                12,
+                Math.min(
+                  card.right - panelWidth,
+                  window.innerWidth - panelWidth - 12,
+                ),
+              );
+      const top = Math.max(
+        12,
+        Math.min(rect.top - 40, window.innerHeight - panelHeight - 12),
+      );
+      setActivityPosition({ left, top });
+    }
+    setActivityOpen(true);
+  };
+  const scheduleActivityOpen = () => {
+    cancelActivityClose();
+    if (activityOpen || openActivityTimer.current) return;
+    openActivityTimer.current = setTimeout(showActivity, 300);
+  };
+  const activityItems = [
+    ...meetings.map((meeting) => ({
+      id: `meeting-${meeting.id}`,
+      title: meeting.name,
+      kind: 'Meeting' as const,
+      date: meeting.activityAt,
+      dateLabel: 'Scheduled',
+      completed: false,
+      status: meeting.outcome,
+      detail: meeting.type,
+      description: null,
+      priority: null,
+      owner: meeting.owner?.name,
+    })),
+    ...tasks.map((task) => ({
+      id: `task-${task.id}`,
+      title: task.title,
+      kind: 'Task' as const,
+      completed: task.status === 'COMPLETED' || Boolean(task.doneAt),
+      date:
+        task.status === 'COMPLETED' || task.doneAt
+          ? (task.doneAt ?? task.dueAt)
+          : task.dueAt,
+      dateLabel:
+        task.status === 'COMPLETED' || task.doneAt ? 'Completed' : 'Due',
+      status: task.status,
+      detail: task.taskType,
+      description: task.notes,
+      priority: task.priority,
+      owner: task.assignee?.name,
+    })),
+  ];
+  const pastActivities = activityItems
+    .filter(
+      (activity) =>
+        activity.completed ||
+        (activity.date !== null &&
+          new Date(activity.date).getTime() <= Date.now()),
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.date ?? 0).getTime() - new Date(a.date ?? 0).getTime(),
+    );
+  const upcomingActivities = activityItems
+    .filter(
+      (activity) =>
+        !activity.completed &&
+        (activity.date === null ||
+          new Date(activity.date).getTime() > Date.now()),
+    )
+    .sort(
+      (a, b) =>
+        (a.date ? new Date(a.date).getTime() : Number.MAX_SAFE_INTEGER) -
+        (b.date ? new Date(b.date).getTime() : Number.MAX_SAFE_INTEGER),
+    );
   const formatDate = (value?: string | null) =>
     value && !Number.isNaN(new Date(value).getTime())
       ? new Date(value).toLocaleDateString('en-IN')
       : '—';
   const createdDate = formatDate(createdAt);
   const closingDate = formatDate(closeDate);
+  const activityAge =
+    createdAt && !Number.isNaN(new Date(createdAt).getTime())
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - new Date(createdAt).getTime()) / 86_400_000),
+        )
+      : null;
   return (
     <article
+      ref={cardRef}
       className="group relative mt-2 cursor-grab rounded-xl border-2 border-[#4da3ff] bg-[#e8f6ff] p-2.5 text-xs text-[#213343] shadow-sm transition hover:border-[#1683ff] active:cursor-grabbing [&>p:nth-of-type(n+2)]:hidden"
       draggable
       onDragStart={onDragStart}
@@ -2088,30 +2483,20 @@ function DealCard({
           {amount == null ? '—' : amount.toLocaleString('en-IN')}
         </p>
       </DealFieldTooltip>
-      <DealFieldTooltip label="Lead owner: Soft Dev">
+      <DealFieldTooltip label={`Lead owner: ${ownerName}`}>
         <p className="mt-2 flex items-center gap-2">
           <UserRound className="h-4 w-4" aria-hidden="true" />
-          Soft Dev
+          {ownerName}
         </p>
       </DealFieldTooltip>
-      <DealFieldTooltip label="Contact">
-        <p className="mt-3 flex items-center gap-2 border-b border-[#b9d2df] pb-3 font-medium text-[#006b70]">
-          <ContactRound className="h-4 w-4" aria-hidden="true" />
-          Contact
-        </p>
-      </DealFieldTooltip>
-      <div className="hidden" aria-hidden="true">
-        <p className="mt-3">▣ &nbsp;10/16/2026</p>
-        <p className="mt-2">▣ &nbsp;10/31/2026</p>
-        <p className="mt-2">▣ &nbsp;$100</p>
-        <p className="mt-2">♙ &nbsp;Soft Dev</p>
-        <p className="mt-3 border-b border-[#b9d2df] pb-3 font-medium text-[#006b70]">
-          ◉ &nbsp;Contact
-        </p>
-      </div>
-      <div className="hidden" aria-hidden="true">
-        <span>♧ &nbsp;☷</span>
-      </div>
+      {contactName ? (
+        <DealFieldTooltip label={`Contact: ${contactName}`}>
+          <p className="mt-3 flex items-center gap-2 border-b border-[#b9d2df] pb-3 font-medium text-[#006b70]">
+            <ContactRound className="h-4 w-4" aria-hidden="true" />
+            <span className="truncate">{contactName}</span>
+          </p>
+        </DealFieldTooltip>
+      ) : null}
       <div className="relative mt-2 flex items-center justify-between border-t border-[#b9d2df] pt-2">
         <span className="flex items-center gap-3">
           <button
@@ -2131,47 +2516,241 @@ function DealCard({
             <ListChecks className="h-4 w-4" />
           </button>
         </span>
-        <div
-          onMouseEnter={() => setActivityOpen(true)}
-          onMouseLeave={() => setActivityOpen(false)}
-        >
+        <div onMouseEnter={scheduleActivityOpen} onMouseLeave={() => closeActivitySoon()}>
           <button
+            ref={activityButtonRef}
             className="flex items-center gap-2 rounded-lg border border-[#8d8d8d] bg-[#f7f7f7] px-3 py-1 text-sm text-[#4b4b4b]"
             type="button"
+            aria-expanded={activityOpen}
+            onFocus={showActivity}
           >
             <CalendarDays className="h-4 w-4" aria-hidden="true" />
-            <span className="border-l border-[#b8b8b8] pl-2">4 days ago</span>
+            <span className="border-l border-[#b8b8b8] pl-2">
+              {(upcomingActivities[0]?.date ?? pastActivities[0]?.date)
+                ? new Date(
+                    (upcomingActivities[0]?.date ?? pastActivities[0]?.date)!,
+                  ).toLocaleDateString('en-IN')
+                : activityItems.length
+                  ? 'Activity'
+                  : 'No activity'}
+            </span>
             <Info className="h-4 w-4" aria-hidden="true" />
           </button>
           {activityOpen ? (
-            <div className="absolute bottom-10 right-0 z-40 flex w-[520px] overflow-hidden rounded-2xl border border-[#c8c8c8] bg-white text-sm shadow-2xl">
-              <div className="w-1/2 border-r p-6">
+            <div
+              className="fixed z-[120] grid max-h-[min(390px,calc(100dvh-24px))] w-[min(720px,calc(100vw-24px))] grid-cols-2 overflow-hidden rounded-2xl border border-[#d1d5db] bg-white text-sm shadow-2xl"
+              style={{ left: activityPosition.left, top: activityPosition.top }}
+              onMouseEnter={cancelActivityClose}
+              onMouseLeave={(event) => {
+                event.stopPropagation();
+                closeActivitySoon(100);
+              }}
+            >
+              <section className="min-h-0 overflow-y-auto border-r p-5">
                 <h4 className="text-base font-bold">Previous activity</h4>
-                <p className="mt-4 text-[#666]">No previous activity</p>
-                <button className="mt-56 rounded-full border px-4 py-2">
-                  View all activity ↗
-                </button>
-              </div>
-              <div className="w-1/2 p-6">
-                <div className="flex items-start justify-between">
-                  <h4 className="text-xl font-bold">Task in 5 days</h4>
-                  <button className="font-bold text-[#006b70]" type="button">
-                    View details
-                  </button>
+                {pastActivities.length ? (
+                  <ul className="mt-4 space-y-4">
+                    {pastActivities.map((activity) => (
+                      <li
+                        key={activity.id}
+                        className="border-b border-[#e6eaf0] pb-3 last:border-0"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold">{activity.title}</p>
+                          <span className="shrink-0 rounded-full bg-[#f2f5f8] px-2 py-0.5 text-xs text-[#52606d]">
+                            {activity.kind}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[#667085]">
+                          {activity.date
+                            ? new Date(activity.date).toLocaleString('en-IN', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
+                            : 'No due date'}
+                        </p>
+                        {activity.date ? (
+                          <p className="mt-1 text-xs text-[#667085]">
+                            {activity.dateLabel}
+                          </p>
+                        ) : null}
+                        {activity.detail ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task'
+                              ? 'Task type'
+                              : 'Meeting type'}
+                            :{' '}
+                            {activity.detail.replaceAll('_', ' ').toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.priority ? (
+                          <p className="mt-1 text-[#52606d]">
+                            Priority: {activity.priority.toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.description ? (
+                          <p className="mt-1 whitespace-pre-wrap text-[#52606d]">
+                            Notes: {activity.description}
+                          </p>
+                        ) : null}
+                        {activity.status ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task' ? 'Status' : 'Outcome'}:{' '}
+                            {activity.kind === 'Task' &&
+                            !activity.completed &&
+                            activity.date &&
+                            new Date(activity.date).getTime() < Date.now()
+                              ? 'Overdue'
+                              : activity.status
+                                  .replaceAll('_', ' ')
+                                  .toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.owner ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task' ? 'Assignee' : 'Owner'}:{' '}
+                            {activity.owner}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-[#667085]">
+                    No previous activity linked to this deal.
+                  </p>
+                )}
+              </section>
+              <section className="min-h-0 overflow-y-auto p-5">
+                <h4 className="text-lg font-bold">
+                  {upcomingActivities.length
+                    ? 'Upcoming activity'
+                    : 'No upcoming activity'}
+                </h4>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {[
+                    {
+                      label: 'Add note',
+                      Icon: FilePenLine,
+                      onClick: onCreateNote,
+                      disabled: !companyName || companyName === '--',
+                    },
+                    {
+                      label: 'Log email',
+                      Icon: Mail,
+                      onClick: onCreateEmail,
+                      disabled: !contactName,
+                    },
+                    {
+                      label: 'Log call',
+                      Icon: PhoneCall,
+                      onClick: onCreateCall,
+                      disabled: !contactName,
+                    },
+                    {
+                      label: 'Create task',
+                      Icon: ListChecks,
+                      onClick: onCreateTask,
+                      disabled: !companyName || companyName === '--',
+                    },
+                    {
+                      label: 'Schedule meeting',
+                      Icon: CalendarPlus,
+                      onClick: onCreateMeeting,
+                      disabled: !companyName || companyName === '--',
+                    },
+                  ].map(({ label, Icon, onClick, disabled }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-label={label}
+                      title={
+                        disabled &&
+                        (label === 'Log email' || label === 'Log call')
+                          ? 'Associate a contact with this deal first'
+                          : label
+                      }
+                      disabled={disabled}
+                      onClick={onClick}
+                      className="grid h-10 w-10 place-items-center rounded-full border border-[#d1d5db] text-[#344054] transition hover:border-[#ff5c35] hover:bg-[#fff4ef] hover:text-[#d94720] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff5c35] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  ))}
                 </div>
-                <p className="mt-4 font-semibold">☷ test</p>
-                <p className="text-[#666]">Due Oct 21, 2026 8:00 AM</p>
-                <p className="mt-4">
-                  ♙ <strong>Owner</strong>　
-                  <span className="rounded-full bg-[#eee] px-2 py-1">SD</span>{' '}
-                  Soft Dev
-                </p>
-                <p className="mt-4">
-                  <span className="text-blue-600">●</span> Not Started　|　To-do
-                </p>
-                <h5 className="mt-5 font-bold">Description</h5>
-                <div className="mt-2 rounded-full border px-4 py-2">test</div>
-              </div>
+                {upcomingActivities.length ? (
+                  <ul className="mt-4 space-y-4">
+                    {upcomingActivities.map((activity) => (
+                      <li
+                        key={activity.id}
+                        className="border-b border-[#e6eaf0] pb-3 last:border-0"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold">{activity.title}</p>
+                          <span className="shrink-0 rounded-full bg-[#f2f5f8] px-2 py-0.5 text-xs text-[#52606d]">
+                            {activity.kind}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[#667085]">
+                          {activity.date
+                            ? new Date(activity.date).toLocaleString('en-IN', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
+                            : 'No due date'}
+                        </p>
+                        {activity.date ? (
+                          <p className="mt-1 text-xs text-[#667085]">
+                            {activity.dateLabel}
+                          </p>
+                        ) : null}
+                        {activity.detail ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task'
+                              ? 'Task type'
+                              : 'Meeting type'}
+                            :{' '}
+                            {activity.detail.replaceAll('_', ' ').toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.priority ? (
+                          <p className="mt-1 text-[#52606d]">
+                            Priority: {activity.priority.toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.description ? (
+                          <p className="mt-1 whitespace-pre-wrap text-[#52606d]">
+                            Notes: {activity.description}
+                          </p>
+                        ) : null}
+                        {activity.status ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task' ? 'Status' : 'Outcome'}:{' '}
+                            {activity.kind === 'Task' &&
+                            !activity.completed &&
+                            activity.date &&
+                            new Date(activity.date).getTime() < Date.now()
+                              ? 'Overdue'
+                              : activity.status
+                                  .replaceAll('_', ' ')
+                                  .toLowerCase()}
+                          </p>
+                        ) : null}
+                        {activity.owner ? (
+                          <p className="mt-1 text-[#52606d]">
+                            {activity.kind === 'Task' ? 'Assignee' : 'Owner'}:{' '}
+                            {activity.owner}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-[#667085]">
+                    There are no upcoming tasks or meetings linked to this deal.
+                  </p>
+                )}
+              </section>
             </div>
           ) : null}
         </div>
@@ -2180,303 +2759,209 @@ function DealCard({
   );
 }
 
-function NoteModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-      role="dialog"
-      aria-modal="true"
-    >
-      <form
-        className="w-full max-w-3xl rounded-xl bg-white shadow-2xl"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      >
-        <div className="flex items-center justify-between border-b px-6 py-4">
-          <h2 className="text-xl font-semibold">Note</h2>
-          <button className="text-2xl" onClick={onClose} type="button">
-            ×
-          </button>
-        </div>
-        <div className="border-b px-6 py-4 text-sm">
-          For{' '}
-          <span className="ml-2 rounded-md border bg-[#f2f2f2] px-3 py-1 font-semibold">
-            Deal
-          </span>
-        </div>
-        <div className="p-6">
-          <textarea
-            className="h-48 w-full resize-none border-0 p-0 text-base outline-none"
-            placeholder="Start typing to leave a note..."
-            required
-          />
-          <div className="flex gap-4 border-t pt-3 text-sm font-semibold text-[#444]">
-            B <em>I</em> <u>U</u> More⌄　↗　▧　☷　📎　✦
-          </div>
-        </div>
-        <div className="border-t px-6 py-4 font-semibold">
-          Associated with 1 record⌄
-        </div>
-        <label className="flex items-center gap-2 border-t px-6 py-4 text-sm">
-          <input type="checkbox" /> Create a <strong>To-do</strong> task to
-          follow up <strong>in 3 business days</strong>
-        </label>
-        <div className="flex justify-end gap-3 border-t px-6 py-4">
-          <button
-            className="rounded-full px-5 py-2"
-            onClick={onClose}
-            type="button"
-          >
-            Cancel
-          </button>
-          <button
-            className="rounded-full bg-[#005c5f] px-5 py-2 font-bold text-white"
-            type="submit"
-          >
-            Create note
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function TaskModal({ onClose }: { onClose: () => void }) {
-  const [title, setTitle] = useState('');
-  const [taskType, setTaskType] = useState('To-do');
-  const [priority, setPriority] = useState('None');
-  const [queue, setQueue] = useState('None');
-  const [assignee, setAssignee] = useState('Soft Dev');
-  const [dueDate, setDueDate] = useState('');
-  const [dueOption, setDueOption] = useState('Today');
-  const customDateRef = useRef<HTMLInputElement>(null);
-  const [reminder, setReminder] = useState('No reminder');
-  const [notes, setNotes] = useState('');
-  const dueOptions = getDueDateOptions();
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-      role="dialog"
-      aria-modal="true"
-    >
-      <form
-        className="w-full max-w-2xl rounded-xl bg-white shadow-2xl"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!title.trim()) return;
-          console.info('Task created', {
-            title,
-            taskType,
-            priority,
-            queue,
-            assignee,
-            dueDate,
-            reminder,
-            notes,
-          });
-          onClose();
-        }}
-      >
-        <div className="flex items-center justify-between border-b px-6 py-4">
-          <h2 className="text-xl font-semibold">Task</h2>
-          <button className="text-2xl" onClick={onClose} type="button">
-            ×
-          </button>
-        </div>
-        <div className="space-y-5 p-6">
-          <input
-            className="h-14 w-full rounded-lg border border-[#8d8d8d] px-4 text-base"
-            placeholder="Enter a task title"
-            required
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-sm font-semibold">
-              Due date
-              <span className="mt-2 flex gap-2">
-                <select
-                  className="h-10 min-w-0 flex-1 rounded border p-2"
-                  value={dueOption}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setDueOption(value);
-                    if (value === 'Custom Date')
-                      window.setTimeout(
-                        () => customDateRef.current?.showPicker(),
-                        0,
-                      );
-                  }}
-                >
-                  {dueOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="h-10 w-28 rounded border p-2"
-                  type="time"
-                  defaultValue="08:00"
-                />
-              </span>
-              <input
-                ref={customDateRef}
-                className="pointer-events-none absolute h-px w-px opacity-0"
-                type="date"
-                value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
-                aria-label="Custom due date"
-              />
-            </label>
-            <label className="text-sm font-semibold">
-              Reminder
-              <select
-                className="mt-2 h-10 w-full rounded border p-2"
-                value={reminder}
-                onChange={(event) => setReminder(event.target.value)}
-              >
-                <option>No reminder</option>
-                <option>At due time</option>
-                <option>1 hour before</option>
-                <option>1 day before</option>
-              </select>
-            </label>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-4">
-            <label className="text-sm font-semibold">
-              Task type
-              <select
-                className="mt-2 h-10 w-full rounded border p-2"
-                value={taskType}
-                onChange={(event) => setTaskType(event.target.value)}
-              >
-                <option>To-do</option>
-                <option>Call</option>
-                <option>Email</option>
-              </select>
-            </label>
-            <label className="text-sm font-semibold">
-              Priority
-              <select
-                className="mt-2 h-10 w-full rounded border p-2"
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-              >
-                <option>None</option>
-                <option>Low</option>
-                <option>Medium</option>
-                <option>High</option>
-              </select>
-            </label>
-            <label className="text-sm font-semibold">
-              Queue
-              <select
-                className="mt-2 h-10 w-full rounded border p-2"
-                value={queue}
-                onChange={(event) => setQueue(event.target.value)}
-              >
-                <option>None</option>
-                <option>Sales queue</option>
-                <option>Support queue</option>
-              </select>
-            </label>
-            <label className="text-sm font-semibold">
-              Assigned to
-              <select
-                className="mt-2 h-10 w-full rounded border p-2"
-                value={assignee}
-                onChange={(event) => setAssignee(event.target.value)}
-              >
-                <option>Soft Dev</option>
-                <option>Unassigned</option>
-              </select>
-            </label>
-          </div>
-          <textarea
-            className="h-28 w-full rounded border p-3"
-            placeholder="Add notes..."
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-          />
-          <div className="flex items-center gap-4 border-t pt-3 text-sm font-semibold text-[#444]">
-            <button type="button">B</button>
-            <button className="italic" type="button">
-              I
-            </button>
-            <button className="underline" type="button">
-              U
-            </button>
-            <button type="button">Tₓ</button>
-            <button type="button">More⌄</button>
-            <button type="button">↗</button>
-            <button type="button">▧</button>
-            <button type="button">☷</button>
-          </div>
-          <span className="mr-auto text-xs text-[#777]">Draft saved</span>
-          <button
-            className="text-left text-sm font-semibold text-[#006b70]"
-            title="Click this button to update this activity's associations."
-            type="button"
-          >
-            Associated with 1 record⌄
-          </button>
-        </div>
-        <div className="flex justify-end gap-3 border-t px-6 py-4">
-          <button
-            className="rounded-full px-5 py-2"
-            onClick={onClose}
-            type="button"
-          >
-            Cancel
-          </button>
-          <button
-            className="rounded-full bg-[#005c5f] px-5 py-2 font-bold text-white"
-            type="submit"
-          >
-            Create task
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function getDueDateOptions() {
-  const today = new Date();
-  const addDays = (days: number) => {
-    const date = new Date(today);
-    date.setDate(date.getDate() + days);
-    return date;
+function NoteModal({
+  companyId,
+  companyName,
+  onClose,
+  onSaved,
+}: {
+  companyId: string;
+  companyName: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [body, setBody] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const response = await fetch(`${API_URL}/notes`, {
+        method: 'POST',
+        headers: createHeaders(createIdempotencyKey()),
+        body: JSON.stringify({ companyId, body }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok)
+        throw new Error(payload?.message || 'Unable to save note');
+      onSaved();
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : 'Unable to save note',
+      );
+    } finally {
+      setSaving(false);
+    }
   };
-  const format = (date: Date) =>
-    date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const weekday = (date: Date) =>
-    date.toLocaleDateString(undefined, { weekday: 'long' });
-  return [
-    { value: 'Today', label: 'Today' },
-    { value: 'Tomorrow', label: `Tomorrow (${format(addDays(1))})` },
-    {
-      value: 'In 1 business day',
-      label: `In 1 business day (${weekday(addDays(1))})`,
-    },
-    {
-      value: 'In 2 business days',
-      label: `In 2 business days (${weekday(addDays(2))})`,
-    },
-    {
-      value: 'In 3 business days',
-      label: `In 3 business days (${weekday(addDays(3))})`,
-    },
-    { value: 'In 1 week', label: `In 1 week (${format(addDays(7))})` },
-    { value: 'In 2 weeks', label: `In 2 weeks (${format(addDays(14))})` },
-    { value: 'In 1 month', label: `In 1 month (${format(addDays(30))})` },
-    { value: 'In 3 months', label: `In 3 months (${format(addDays(90))})` },
-    { value: 'In 6 months', label: `In 6 months (${format(addDays(180))})` },
-    { value: 'Custom Date', label: 'Custom Date' },
-  ];
+  return (
+    <div
+      className="fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <form
+        className="w-full max-w-xl rounded-2xl bg-white shadow-2xl"
+        onSubmit={submit}
+      >
+        <div className="flex items-center justify-between border-b px-5 py-4">
+          <h2 className="text-lg font-semibold">Add note</h2>
+          <button
+            className="rounded-md p-1 text-2xl text-[#52606d] hover:bg-[#f2f5f8]"
+            onClick={onClose}
+            type="button"
+            aria-label="Close"
+          >
+            ?
+          </button>
+        </div>
+        <div className="space-y-4 p-5">
+          <p className="text-sm text-[#667085]">
+            For <strong className="text-[#344054]">{companyName}</strong>
+          </p>
+          <textarea
+            className="min-h-40 w-full resize-y rounded-lg border border-[#cbd5e1] p-3 outline-none focus:border-[#007a80] focus:ring-2 focus:ring-[#007a80]/15"
+            placeholder="Write a note..."
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            required
+          />
+          {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        </div>
+        <div className="flex justify-end gap-2 border-t px-5 py-4">
+          <button
+            className="rounded-lg border px-4 py-2"
+            onClick={onClose}
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            className="rounded-lg bg-[#006b70] px-4 py-2 font-semibold text-white disabled:opacity-50"
+            type="submit"
+            disabled={saving || !body.trim()}
+          >
+            {saving ? 'Saving?' : 'Save note'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function LogContactActivityModal({
+  type,
+  contact,
+  onClose,
+  onSaved,
+}: {
+  type: 'CALL' | 'EMAIL';
+  contact: NonNullable<Deal['contact']>;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const label = type === 'CALL' ? 'Log call' : 'Log email';
+  const contactName = `${contact.firstName} ${contact.lastName ?? ''}`.trim();
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const response = await fetch(
+        `${API_URL}/contacts/${contact.id}/activities`,
+        {
+          method: 'POST',
+          headers: createHeaders(createIdempotencyKey()),
+          body: JSON.stringify({ type, subject, body }),
+        },
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok)
+        throw new Error(payload?.message || `Unable to ${label.toLowerCase()}`);
+      onSaved();
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : `Unable to ${label.toLowerCase()}`,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div
+      className="fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <form
+        className="w-full max-w-xl rounded-2xl bg-white shadow-2xl"
+        onSubmit={submit}
+      >
+        <div className="flex items-center justify-between border-b px-5 py-4">
+          <h2 className="text-lg font-semibold">{label}</h2>
+          <button
+            className="rounded-md p-1 text-2xl text-[#52606d] hover:bg-[#f2f5f8]"
+            onClick={onClose}
+            type="button"
+            aria-label="Close"
+          >
+            ?
+          </button>
+        </div>
+        <div className="space-y-4 p-5">
+          <p className="text-sm text-[#667085]">
+            For <strong className="text-[#344054]">{contactName}</strong>
+            {contact.email ? ` ? ${contact.email}` : ''}
+          </p>
+          <label className="block text-sm font-medium text-[#344054]">
+            Subject
+            <input
+              className="mt-1 h-10 w-full rounded-lg border border-[#cbd5e1] px-3 outline-none focus:border-[#007a80] focus:ring-2 focus:ring-[#007a80]/15"
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+              required
+            />
+          </label>
+          <label className="block text-sm font-medium text-[#344054]">
+            Notes
+            <textarea
+              className="mt-1 min-h-28 w-full rounded-lg border border-[#cbd5e1] p-3 outline-none focus:border-[#007a80] focus:ring-2 focus:ring-[#007a80]/15"
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              placeholder="Add details (optional)"
+            />
+          </label>
+          <p className="text-xs text-[#667085]">
+            This activity will be logged under your account.
+          </p>
+          {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        </div>
+        <div className="flex justify-end gap-2 border-t px-5 py-4">
+          <button
+            className="rounded-lg border px-4 py-2"
+            onClick={onClose}
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            className="rounded-lg bg-[#006b70] px-4 py-2 font-semibold text-white disabled:opacity-50"
+            type="submit"
+            disabled={saving || !subject.trim()}
+          >
+            {saving ? 'Saving?' : label}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 const filterOperators = [
@@ -2546,7 +3031,9 @@ function DealsTableEmpty({ deals }: { deals: Deal[] }) {
                     ? new Date(deal.closeDate).toLocaleDateString()
                     : '—'}
                 </td>
-                <td className="px-4 py-3">{deal.owner?.name ?? 'No owner'}</td>
+                <td className="px-4 py-3">
+                  {deal.company?.owner?.name ?? deal.owner?.name ?? 'No owner'}
+                </td>
               </tr>
             ))}
           </tbody>

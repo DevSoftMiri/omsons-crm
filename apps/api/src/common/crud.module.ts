@@ -1,4 +1,14 @@
-import { Body, Controller, Delete, Get, Module, Param, Patch, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Module,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from "@nestjs/common";
 import { CurrentUser } from "./decorators/current-user.decorator";
 import { AccessUser, canAccessOwner, isAdmin } from "./access-scope";
 import { CreateRecordDto } from "./dto/create-record.dto";
@@ -8,29 +18,51 @@ class GenericCrudService {
   private readonly records: Array<Record<string, unknown>> = [];
 
   list(query: QueryDto, user: AccessUser) {
-    const records = isAdmin(user) ? this.records : this.records.filter((record) => record.ownerId === user.sub);
-    return { data: records, page: query.page, limit: query.limit, total: records.length };
+    const visibleOwners = new Set([user.sub, ...(user.scopeIds ?? [])]);
+    const records = this.records.filter((record) =>
+      visibleOwners.has(String(record.ownerId ?? "")),
+    );
+    return {
+      data: records,
+      page: query.page,
+      limit: query.limit,
+      total: records.length,
+    };
   }
 
   create(dto: CreateRecordDto, user: AccessUser) {
-    const requestedOwner = (dto as CreateRecordDto & { ownerId?: string }).ownerId;
-    const record = { id: crypto.randomUUID(), ...dto, ownerId: isAdmin(user) && requestedOwner ? requestedOwner : user.sub, createdAt: new Date(), updatedAt: new Date() };
+    const requestedOwner = (dto as CreateRecordDto & { ownerId?: string })
+      .ownerId;
+    const record = {
+      id: crypto.randomUUID(),
+      ...dto,
+      ownerId: isAdmin(user) && requestedOwner ? requestedOwner : user.sub,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
     this.records.push(record);
     return record;
   }
 
   findOne(id: string, user: AccessUser) {
     const record = this.records.find((item) => item.id === id);
-    return record && canAccessOwner(user, String(record.ownerId ?? "")) ? record : null;
+    return record && canAccessOwner(user, String(record.ownerId ?? ""))
+      ? record
+      : null;
   }
 
   update(id: string, dto: CreateRecordDto, user: AccessUser) {
     const record = this.findOne(id, user);
-    return record ? Object.assign(record, dto, { updatedAt: new Date() }) : null;
+    return record
+      ? Object.assign(record, dto, { updatedAt: new Date() })
+      : null;
   }
 
   remove(id: string, user: AccessUser) {
-    const index = this.records.findIndex((record) => record.id === id && canAccessOwner(user, String(record.ownerId ?? "")));
+    const index = this.records.findIndex(
+      (record) =>
+        record.id === id && canAccessOwner(user, String(record.ownerId ?? "")),
+    );
     return { deleted: index >= 0 };
   }
 
@@ -74,7 +106,11 @@ export function buildCrudModule(moduleName: string, route: string) {
     }
 
     @Patch(":id")
-    update(@Param("id") id: string, @Body() dto: CreateRecordDto, @CurrentUser() user: AccessUser) {
+    update(
+      @Param("id") id: string,
+      @Body() dto: CreateRecordDto,
+      @CurrentUser() user: AccessUser,
+    ) {
       return this.service.update(id, dto, user);
     }
 
@@ -84,13 +120,17 @@ export function buildCrudModule(moduleName: string, route: string) {
     }
   }
 
-  Object.defineProperty(GenericCrudController, "name", { value: `${moduleName}Controller` });
-  Object.defineProperty(GenericCrudService, "name", { value: `${moduleName}Service` });
+  Object.defineProperty(GenericCrudController, "name", {
+    value: `${moduleName}Controller`,
+  });
+  Object.defineProperty(GenericCrudService, "name", {
+    value: `${moduleName}Service`,
+  });
 
   @Module({
     controllers: [GenericCrudController],
     providers: [GenericCrudService],
-    exports: [GenericCrudService]
+    exports: [GenericCrudService],
   })
   class GenericCrudModule {}
 

@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { AppShell } from "@/components/layout/app-shell";
-import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
+import { AppShell } from '@/components/layout/app-shell';
+import { createHeaders, createIdempotencyKey } from '@/lib/idempotency';
 import {
   CalendarDays,
   ChevronDown,
@@ -18,12 +18,15 @@ import {
   Trash2,
   Upload,
   X,
-} from "lucide-react";
-import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
+} from 'lucide-react';
+import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { localDateTimeToIso, toLocalDateTimeInput } from '@/lib/date-time';
+import { useAuth } from '@/features/auth/auth-provider';
+import Creatable from 'react-select/creatable';
+import Select from 'react-select';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 export type Meeting = {
   id: string;
   name: string;
@@ -51,7 +54,10 @@ export type Meeting = {
 };
 export type Option = {
   id: string;
+  companyId?: string | null;
   name?: string;
+  designation?: string | null;
+  roles?: string[] | Array<{ role?: { name?: string | null } }>;
   firstName?: string;
   lastName?: string | null;
   email?: string | null;
@@ -76,93 +82,109 @@ type FormState = {
 };
 const currentDateTimeLocal = () => {
   const date = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
+  const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 const emptyForm: FormState = {
-  name: "",
+  name: '',
   activityAt: currentDateTimeLocal(),
-  ownerId: "",
-  type: "",
-  outcome: "",
-  location: "",
-  contactId: "",
-  dealId: "",
-  companyId: "",
+  ownerId: '',
+  type: '',
+  outcome: '',
+  location: '',
+  contactId: '',
+  dealId: '',
+  companyId: '',
 };
-const types = ["Call", "In-person meeting", "Video meeting", "Other"];
+const types = ['Call', 'In-person meeting', 'Video meeting', 'Other'];
 const outcomes = [
-  "Scheduled",
-  "Completed",
-  "Rescheduled",
-  "Cancelled",
-  "No show",
+  'Scheduled',
+  'Completed',
+  'Rescheduled',
+  'Cancelled',
+  'No show',
 ];
 const outcomeStyles: Record<string, string> = {
-  Scheduled: "border-blue-200 bg-blue-50 text-blue-700",
-  Completed: "border-green-200 bg-green-50 text-green-700",
-  Rescheduled: "border-amber-200 bg-amber-50 text-amber-700",
-  Cancelled: "border-red-200 bg-red-50 text-red-700",
-  "No show": "border-purple-200 bg-purple-50 text-purple-700",
+  Scheduled: 'border-blue-200 bg-blue-50 text-blue-700',
+  Completed: 'border-green-200 bg-green-50 text-green-700',
+  Rescheduled: 'border-amber-200 bg-amber-50 text-amber-700',
+  Cancelled: 'border-red-200 bg-red-50 text-red-700',
+  'No show': 'border-purple-200 bg-purple-50 text-purple-700',
 };
 const outcomeClass = (value?: string | null) =>
-  outcomeStyles[value ?? ""] ?? "border-slate-200 bg-slate-50 text-slate-700";
+  outcomeStyles[value ?? ''] ?? 'border-slate-200 bg-slate-50 text-slate-700';
+const meetingSelectStyles = {
+  control: (base: any, state: any) => ({
+    ...base,
+    minHeight: 40,
+    borderColor: state.isFocused ? '#ff6848' : '#9fb3c8',
+    boxShadow: state.isFocused ? '0 0 0 1px #ff6848' : 'none',
+    borderRadius: 999,
+    '&:hover': { borderColor: '#ff6848' },
+  }),
+  option: (base: any, state: any) => ({
+    ...base,
+    backgroundColor: state.isFocused ? '#fff1eb' : 'white',
+    color: state.isFocused ? '#e9572f' : '#213343',
+  }),
+};
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString([], {
-    dateStyle: "short",
-    timeStyle: "short",
+    dateStyle: 'short',
+    timeStyle: 'short',
   });
 const optionName = (item: Option) =>
-  item.name ?? [item.firstName, item.lastName].filter(Boolean).join(" ");
+  item.name ?? [item.firstName, item.lastName].filter(Boolean).join(' ');
 const companyOwnerName = (company: Option) =>
-  company.ownerName || company.owner?.name || "No owner";
+  company.ownerName || company.owner?.name || 'No owner';
 const companyRegionName = (company: Option) =>
   company.regions?.length
-    ? company.regions.join(", ")
+    ? company.regions.join(', ')
     : [company.city, company.state, company.country]
         .filter(Boolean)
-        .join(" · ") || "No region";
+        .join(' · ') || 'No region';
 const companySummary = (company: Option) =>
   `Owner: ${companyOwnerName(company)} · ${companyRegionName(company)}`;
 const cleanCompanyText = (value: string) =>
   value
-    .replaceAll("¯", " · ")
-    .replaceAll("¯‚‚", " · ")
-    .replaceAll("‚·", " · ")
-    .replaceAll("€‚·", " · ");
+    .replaceAll('¯', ' · ')
+    .replaceAll('¯‚‚', ' · ')
+    .replaceAll('‚·', ' · ')
+    .replaceAll('€‚·', ' · ');
 
 export function MeetingsPage() {
+  const { user } = useAuth();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [users, setUsers] = useState<Option[]>([]);
   const [contacts, setContacts] = useState<Option[]>([]);
   const [deals, setDeals] = useState<Option[]>([]);
   const [companies, setCompanies] = useState<Option[]>([]);
-  const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState("activityAt");
-  const [sortOrder, setSortOrder] = useState("desc");
-  const [ownerId, setOwnerId] = useState("");
-  const [type, setType] = useState("");
-  const [outcome, setOutcome] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('activityAt');
+  const [sortOrder, setSortOrder] = useState('desc');
+  const [ownerId, setOwnerId] = useState('');
+  const [type, setType] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(25);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [modal, setModal] = useState<Meeting | "new" | null>(null);
+  const [error, setError] = useState('');
+  const [modal, setModal] = useState<Meeting | 'new' | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [companyIdFilter, setCompanyIdFilter] = useState("");
+  const [companyIdFilter, setCompanyIdFilter] = useState('');
   const [exporting, setExporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const pages = Math.max(1, Math.ceil(total / limit));
 
   const load = async () => {
     setLoading(true);
-    setError("");
+    setError('');
     try {
       const query = new URLSearchParams({
         page: String(page),
@@ -170,13 +192,13 @@ export function MeetingsPage() {
         sortBy,
         sortOrder,
       });
-      if (search) query.set("search", search);
-      if (ownerId) query.set("ownerId", ownerId);
-      if (companyIdFilter) query.set("companyId", companyIdFilter);
-      if (type) query.set("type", type);
-      if (outcome) query.set("outcome", outcome);
-      if (from) query.set("from", from);
-      if (to) query.set("to", `${to}T23:59:59`);
+      if (search) query.set('search', search);
+      if (ownerId) query.set('ownerId', ownerId);
+      if (companyIdFilter) query.set('companyId', companyIdFilter);
+      if (type) query.set('type', type);
+      if (outcome) query.set('outcome', outcome);
+      if (from) query.set('from', from);
+      if (to) query.set('to', `${to}T23:59:59`);
       const [
         meetingResponse,
         userResponse,
@@ -185,7 +207,7 @@ export function MeetingsPage() {
         companyResponse,
       ] = await Promise.all([
         fetch(`${API_URL}/meetings?${query}`),
-        fetch(`${API_URL}/users?limit=100`),
+        fetch(`${API_URL}/users/assignable`),
         fetch(`${API_URL}/contacts?limit=100`),
         fetch(`${API_URL}/deals?limit=100`),
         fetch(`${API_URL}/companies?limit=100`),
@@ -212,7 +234,7 @@ export function MeetingsPage() {
               ),
         })),
       );
-      if (!meetingResponse.ok) throw new Error("Unable to load meetings");
+      if (!meetingResponse.ok) throw new Error('Unable to load meetings');
       const meetingPayload = (await meetingResponse.json()) as {
         data: Meeting[];
         total: number;
@@ -221,7 +243,7 @@ export function MeetingsPage() {
       setTotal(meetingPayload.total ?? 0);
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Unable to load meetings",
+        caught instanceof Error ? caught.message : 'Unable to load meetings',
       );
     } finally {
       setLoading(false);
@@ -229,7 +251,7 @@ export function MeetingsPage() {
   };
   useEffect(() => {
     setCompanyIdFilter(
-      new URLSearchParams(window.location.search).get("companyId") || "",
+      new URLSearchParams(window.location.search).get('companyId') || '',
     );
   }, []);
   useEffect(() => {
@@ -258,61 +280,80 @@ export function MeetingsPage() {
   const downloadMeetingsCsv = (records: Meeting[]) => {
     const rows = [
       [
-        "Meeting name",
-        "Account",
-        "Activity date",
-        "Assigned to",
-        "Type",
-        "Outcome",
-        "Location",
-        "Contact",
-        "Lead",
+        'Meeting name',
+        'Account',
+        'Activity date',
+        'Assigned to',
+        'Type',
+        'Outcome',
+        'Location',
+        'Contact',
+        'Lead',
       ],
       ...records.map((meeting) => [
         meeting.name,
-        meeting.company?.name ?? "",
+        meeting.company?.name ?? '',
         meeting.activityAt,
-        meeting.owner?.name ?? "No owner",
-        meeting.type ?? "",
-        meeting.outcome ?? "",
-        meeting.location ?? "",
-        meeting.contact ? optionName(meeting.contact) : "",
-        meeting.deal?.name ?? "",
+        meeting.owner?.name ?? 'No owner',
+        meeting.type ?? '',
+        meeting.outcome ?? '',
+        meeting.location ?? '',
+        meeting.contact ? optionName(meeting.contact) : '',
+        meeting.deal?.name ?? '',
       ]),
     ];
     const csv = rows
       .map((row) =>
         row
           .map((value) => `"${String(value).replaceAll('"', '""')}"`)
-          .join(","),
+          .join(','),
       )
-      .join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const link = document.createElement("a");
+      .join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const link = document.createElement('a');
     link.href = url;
-    link.download = "meetings.csv";
+    link.download = 'meetings.csv';
     link.click();
     URL.revokeObjectURL(url);
   };
   const exportAllMeetings = async () => {
     setExporting(true);
     try {
-      const firstResponse = await fetch(`${API_URL}/meetings?page=1&limit=100&sortBy=activityAt&sortOrder=desc`, { cache: "no-store" });
-      if (!firstResponse.ok) throw new Error("Unable to export meetings");
-      const firstPage = (await firstResponse.json()) as { data?: Meeting[]; total?: number };
+      const firstResponse = await fetch(
+        `${API_URL}/meetings?page=1&limit=100&sortBy=activityAt&sortOrder=desc`,
+        { cache: 'no-store' },
+      );
+      if (!firstResponse.ok) throw new Error('Unable to export meetings');
+      const firstPage = (await firstResponse.json()) as {
+        data?: Meeting[];
+        total?: number;
+      };
       const records = firstPage.data ?? [];
       const totalPages = Math.ceil((firstPage.total ?? records.length) / 100);
-      const remaining = await Promise.all(Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) => fetch(`${API_URL}/meetings?page=${index + 2}&limit=100&sortBy=activityAt&sortOrder=desc`, { cache: "no-store" }).then(async (response) => (response.ok ? ((await response.json()) as { data?: Meeting[] }).data ?? [] : []))));
+      const remaining = await Promise.all(
+        Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+          fetch(
+            `${API_URL}/meetings?page=${index + 2}&limit=100&sortBy=activityAt&sortOrder=desc`,
+            { cache: 'no-store' },
+          ).then(async (response) =>
+            response.ok
+              ? (((await response.json()) as { data?: Meeting[] }).data ?? [])
+              : [],
+          ),
+        ),
+      );
       downloadMeetingsCsv([...records, ...remaining.flat()]);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to export meetings");
+      setError(
+        caught instanceof Error ? caught.message : 'Unable to export meetings',
+      );
     } finally {
       setExporting(false);
     }
   };
   const clone = async (meeting: Meeting) => {
     await fetch(`${API_URL}/meetings`, {
-      method: "POST",
+      method: 'POST',
       headers: createHeaders(createIdempotencyKey()),
       body: JSON.stringify({
         name: `${meeting.name} (Copy)`,
@@ -329,8 +370,8 @@ export function MeetingsPage() {
     await load();
   };
   const remove = async (id: string) => {
-    if (!window.confirm("Delete this meeting?")) return;
-    await fetch(`${API_URL}/meetings/${id}`, { method: "DELETE" });
+    if (!window.confirm('Delete this meeting?')) return;
+    await fetch(`${API_URL}/meetings/${id}`, { method: 'DELETE' });
     await load();
   };
   const updateOutcome = async (meeting: Meeting, value: string) => {
@@ -342,7 +383,7 @@ export function MeetingsPage() {
       ),
     );
     const response = await fetch(`${API_URL}/meetings/${meeting.id}`, {
-      method: "PATCH",
+      method: 'PATCH',
       headers: createHeaders(createIdempotencyKey()),
       body: JSON.stringify({ outcome: nextOutcome }),
     });
@@ -352,7 +393,7 @@ export function MeetingsPage() {
           item.id === meeting.id ? { ...item, outcome: previousOutcome } : item,
         ),
       );
-      setError("Unable to save the meeting outcome. Please try again.");
+      setError('Unable to save the meeting outcome. Please try again.');
     }
   };
   const importFile = async (file: File) => {
@@ -361,7 +402,7 @@ export function MeetingsPage() {
     const rows = lines
       .slice(1)
       .map((line) =>
-        line.split(",").map((value) => value.trim().replace(/^"|"$/g, "")),
+        line.split(',').map((value) => value.trim().replace(/^"|"$/g, '')),
       )
       .filter((row) => row[0] && row[1])
       .map((row) => ({
@@ -373,8 +414,8 @@ export function MeetingsPage() {
       }));
     if (!rows.length) return;
     await fetch(`${API_URL}/meetings/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ records: rows }),
     });
     await load();
@@ -399,7 +440,7 @@ export function MeetingsPage() {
             <button
               className="inline-flex items-center gap-2 rounded-full border border-[#006b70] px-5 py-2 font-bold text-[#006b70]"
               type="button"
-              onClick={() => setModal("new")}
+              onClick={() => setModal('new')}
             >
               <Plus className="h-4 w-4" />
               Add meeting
@@ -418,7 +459,7 @@ export function MeetingsPage() {
               disabled={exporting}
             >
               <Download className="h-4 w-4" />
-              {exporting ? "Exporting..." : "Export"}
+              {exporting ? 'Exporting...' : 'Export'}
             </button>
           </div>
         </div>
@@ -433,7 +474,7 @@ export function MeetingsPage() {
           <button
             className="px-2 py-3"
             type="button"
-            onClick={() => setModal("new")}
+            onClick={() => setModal('new')}
             aria-label="Add meeting"
           >
             <Plus className="h-5 w-5" />
@@ -457,38 +498,78 @@ export function MeetingsPage() {
             <Filter className="mr-2 inline h-4 w-4" />
             Filter
           </button>
-          <label className="rounded-full border border-[#9fb3c8] px-3 py-2 text-sm font-semibold">
-            Sort by{" "}
-            <select
-              className="bg-transparent outline-none"
-              value={`${sortBy}:${sortOrder}`}
-              onChange={(event) => {
-                const [field, direction] = event.target.value.split(":");
+          <div className="flex items-center gap-1 text-sm font-semibold">
+            <span>Sort by</span>
+            <Select
+              className="w-[155px]"
+              classNamePrefix="meeting-select"
+              isSearchable={false}
+              options={[
+                { value: 'activityAt:desc', label: 'Activity date' },
+                { value: 'name:asc', label: 'Meeting name' },
+                { value: 'location:asc', label: 'Location' },
+                { value: 'outcome:asc', label: 'Outcome' },
+              ]}
+              value={{
+                value: `${sortBy}:${sortOrder}`,
+                label:
+                  {
+                    activityAt: 'Activity date',
+                    name: 'Meeting name',
+                    location: 'Location',
+                    outcome: 'Outcome',
+                  }[sortBy] ?? 'Activity date',
+              }}
+              onChange={(selected) => {
+                const [field, direction] = (
+                  selected?.value ?? 'activityAt:desc'
+                ).split(':');
                 setSortBy(field);
                 setSortOrder(direction);
               }}
-            >
-              <option value="activityAt:desc">Activity date</option>
-              <option value="name:asc">Meeting name</option>
-              <option value="location:asc">Location</option>
-              <option value="outcome:asc">Outcome</option>
-            </select>
-          </label>
-          <label className="rounded-full border border-[#9fb3c8] px-3 py-2 text-sm font-semibold">
-            Assigned to{" "}
-            <select
-              className="max-w-[130px] bg-transparent outline-none"
-              value={ownerId}
-              onChange={(event) => setOwnerId(event.target.value)}
-            >
-              <option value="">Anyone</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {optionName(user)}
-                </option>
-              ))}
-            </select>
-          </label>
+              styles={{
+                control: (base, state) => ({
+                  ...base,
+                  minHeight: 40,
+                  borderRadius: 999,
+                  borderColor: state.isFocused ? '#ff6848' : '#9fb3c8',
+                  boxShadow: 'none',
+                  '&:hover': { borderColor: '#ff6848' },
+                }),
+                option: (base, state) => ({
+                  ...base,
+                  backgroundColor: state.isFocused ? '#fff1eb' : 'white',
+                  color: state.isFocused ? '#e9572f' : '#213343',
+                }),
+              }}
+            />
+          </div>
+          <div className="flex items-center gap-1 text-sm font-semibold">
+            <span>Assigned to</span>
+            <Select
+              className="w-[165px]"
+              classNamePrefix="meeting-select"
+              isSearchable
+              isClearable
+              options={users.map((item) => ({
+                value: item.id,
+                label: optionName(item),
+              }))}
+              placeholder="Anyone"
+              value={
+                users.find((item) => item.id === ownerId)
+                  ? {
+                      value: ownerId,
+                      label: optionName(
+                        users.find((item) => item.id === ownerId)!,
+                      ),
+                    }
+                  : null
+              }
+              onChange={(selected) => setOwnerId(selected?.value ?? '')}
+              styles={meetingSelectStyles}
+            />
+          </div>
           <button
             className="rounded-full border border-[#9fb3c8] px-4 py-2 text-sm font-semibold"
             type="button"
@@ -519,7 +600,7 @@ export function MeetingsPage() {
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void importFile(file);
-              event.currentTarget.value = "";
+              event.currentTarget.value = '';
             }}
           />
         </div>
@@ -662,16 +743,16 @@ export function MeetingsPage() {
                           {meeting.company.name}
                         </Link>
                       ) : (
-                        "--"
+                        '--'
                       )}
                     </td>
                     <td className="px-3 py-4">
                       {dateLabel(meeting.activityAt)}
                     </td>
                     <td className="px-3 py-4">
-                      {meeting.owner?.name ?? "No owner"}
+                      {meeting.owner?.name ?? 'No owner'}
                     </td>
-                    <td className="px-3 py-4">{meeting.type ?? "--"}</td>
+                    <td className="px-3 py-4">{meeting.type ?? '--'}</td>
                     <td className="px-3 py-4">
                       <OutcomeDropdown
                         label={`Meeting outcome for ${meeting.name}`}
@@ -679,7 +760,7 @@ export function MeetingsPage() {
                         onChange={(value) => void updateOutcome(meeting, value)}
                       />
                     </td>
-                    <td className="px-3 py-4">{meeting.location ?? "--"}</td>
+                    <td className="px-3 py-4">{meeting.location ?? '--'}</td>
                     <td className="px-3 py-4">
                       {meeting.contact ? (
                         <Link
@@ -689,7 +770,7 @@ export function MeetingsPage() {
                           {optionName(meeting.contact)}
                         </Link>
                       ) : (
-                        "--"
+                        '--'
                       )}
                     </td>
                     <td className="px-3 py-4">
@@ -701,7 +782,7 @@ export function MeetingsPage() {
                           {meeting.deal.name}
                         </Link>
                       ) : (
-                        "--"
+                        '--'
                       )}
                     </td>
                     <td className="relative px-3 py-4">
@@ -805,11 +886,12 @@ export function MeetingsPage() {
       </main>
       {modal ? (
         <MeetingModal
-          meeting={modal === "new" ? null : modal}
+          meeting={modal === 'new' ? null : modal}
           users={users}
           contacts={contacts}
           deals={deals}
           companies={companies}
+          currentUserId={user?.id}
           onClose={() => setModal(null)}
           onSaved={async () => {
             setModal(null);
@@ -827,9 +909,10 @@ export function MeetingModal({
   contacts,
   deals,
   companies,
-  initialCompanyId = "",
-  initialCompanyName = "",
-  initialContactId = "",
+  currentUserId,
+  initialCompanyId = '',
+  initialCompanyName = '',
+  initialContactId = '',
   onClose,
   onSaved,
 }: {
@@ -838,11 +921,12 @@ export function MeetingModal({
   contacts: Option[];
   deals: Option[];
   companies: Option[];
+  currentUserId?: string;
   initialCompanyId?: string;
   initialCompanyName?: string;
   initialContactId?: string;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (savedMeeting?: Meeting) => Promise<void>;
 }) {
   const selectedCompanyId = meeting?.companyId ?? initialCompanyId;
   const selectedCompanyName = meeting?.company?.name ?? initialCompanyName;
@@ -851,15 +935,19 @@ export function MeetingModal({
       ? {
           name: meeting.name,
           activityAt: toLocalDateTimeInput(meeting.activityAt),
-          ownerId: meeting.ownerId ?? "",
-          type: meeting.type ?? "",
-          outcome: meeting.outcome ?? "",
-          location: meeting.location ?? "",
+          ownerId: meeting.ownerId ?? '',
+          type: meeting.type ?? '',
+          outcome: meeting.outcome ?? '',
+          location: meeting.location ?? '',
           contactId: meeting.contactId ?? initialContactId,
-          dealId: meeting.dealId ?? "",
+          dealId: meeting.dealId ?? '',
           companyId: selectedCompanyId,
         }
-      : { ...emptyForm, companyId: selectedCompanyId },
+      : {
+          ...emptyForm,
+          ownerId: currentUserId ?? '',
+          companyId: selectedCompanyId,
+        },
   );
   const [companySearch, setCompanySearch] = useState(selectedCompanyName);
   const [companyOpen, setCompanyOpen] = useState(false);
@@ -869,8 +957,8 @@ export function MeetingModal({
   const companyMenuRef = useRef<HTMLLabelElement>(null);
   const [contactSearch, setContactSearch] = useState(
     meeting?.contact
-      ? `${optionName(meeting.contact)}${meeting.contact.email ? ` (${meeting.contact.email})` : ""}`
-      : "",
+      ? `${optionName(meeting.contact)}${meeting.contact.email ? ` (${meeting.contact.email})` : ''}`
+      : '',
   );
   const [contactOpen, setContactOpen] = useState(false);
   const contactMenuRef = useRef<HTMLLabelElement>(null);
@@ -886,8 +974,8 @@ export function MeetingModal({
       )
         setCompanyOpen(false);
     };
-    document.addEventListener("mousedown", closeCompanyMenu);
-    return () => document.removeEventListener("mousedown", closeCompanyMenu);
+    document.addEventListener('mousedown', closeCompanyMenu);
+    return () => document.removeEventListener('mousedown', closeCompanyMenu);
   }, []);
   useEffect(() => {
     const closeContactMenu = (event: MouseEvent) => {
@@ -897,20 +985,20 @@ export function MeetingModal({
       )
         setContactOpen(false);
     };
-    document.addEventListener("mousedown", closeContactMenu);
-    return () => document.removeEventListener("mousedown", closeContactMenu);
+    document.addEventListener('mousedown', closeContactMenu);
+    return () => document.removeEventListener('mousedown', closeContactMenu);
   }, []);
   useEffect(() => {
     const cleanText = (node: Node) => {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent?.includes(""))
+      if (node.nodeType === Node.TEXT_NODE && node.textContent?.includes(''))
         node.textContent = node.textContent
-          .replaceAll("‚·", " · ")
-          .replaceAll("¯", " · ")
-          .replaceAll("€‚·", " · ")
-          .replaceAll("¯‚‚", " · ");
+          .replaceAll('‚·', ' · ')
+          .replaceAll('¯', ' · ')
+          .replaceAll('€‚·', ' · ')
+          .replaceAll('¯‚‚', ' · ');
       else node.childNodes.forEach(cleanText);
     };
-    const root = companyMenuRef.current?.closest("form");
+    const root = companyMenuRef.current?.closest('form');
     if (root) cleanText(root);
   }, [companyOpen, companies]);
   const [saving, setSaving] = useState(false);
@@ -920,47 +1008,55 @@ export function MeetingModal({
     event.preventDefault();
     if (saving) return;
     if (!form.name.trim()) {
-      window.alert("Meeting name is required");
+      window.alert('Meeting name is required');
       return;
     }
     if (!form.activityAt) {
-      window.alert("Activity date is required");
+      window.alert('Activity date is required');
+      return;
+    }
+    if (new Date(form.activityAt).getTime() < Date.now()) {
+      window.alert('Activity date must be in the future');
       return;
     }
     if (!form.companyId) {
-      window.alert("Account is required");
+      window.alert('Account is required');
       return;
     }
     setSaving(true);
     try {
       const response = await fetch(
-        `${API_URL}/meetings${meeting ? `/${meeting.id}` : ""}`,
+        `${API_URL}/meetings${meeting ? `/${meeting.id}` : ''}`,
         {
-          method: meeting ? "PATCH" : "POST",
+          method: meeting ? 'PATCH' : 'POST',
           headers: createHeaders(createIdempotencyKey()),
-          body: JSON.stringify({ ...form, activityAt: localDateTimeToIso(form.activityAt) }),
+          body: JSON.stringify({
+            ...form,
+            activityAt: localDateTimeToIso(form.activityAt),
+          }),
         },
       );
-      const payload = (await response.json().catch(() => null)) as {
-        message?: string | string[];
-        companyId?: string;
-      } | null;
+      const payload = (await response.json().catch(() => null)) as
+        | (Meeting & {
+            message?: string | string[];
+          })
+        | null;
       if (!response.ok) {
         const message = Array.isArray(payload?.message)
-          ? payload.message.join(", ")
+          ? payload.message.join(', ')
           : payload?.message;
         throw new Error(
-          message || `Unable to ${meeting ? "update" : "create"} meeting`,
+          message || `Unable to ${meeting ? 'update' : 'create'} meeting`,
         );
       }
       if (payload?.companyId && payload.companyId !== form.companyId)
         throw new Error(
-          "The meeting was saved with a different company association",
+          'The meeting was saved with a different company association',
         );
-      await onSaved();
+      await onSaved(payload ?? undefined);
     } catch (caught) {
       window.alert(
-        caught instanceof Error ? caught.message : "Unable to save meeting",
+        caught instanceof Error ? caught.message : 'Unable to save meeting',
       );
     } finally {
       setSaving(false);
@@ -969,13 +1065,13 @@ export function MeetingModal({
   const normalizedCompanySearch = companySearch.trim().toLowerCase();
   const mainCompanies = companies
     .filter((company) => !company.parentCompanyId)
-    .sort((left, right) => (left.name ?? "").localeCompare(right.name ?? ""));
+    .sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''));
   const childrenOf = (parentId: string) =>
     companies
       .filter((company) => company.parentCompanyId === parentId)
-      .sort((left, right) => (left.name ?? "").localeCompare(right.name ?? ""));
+      .sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''));
   const companyMatches = (company: Option) =>
-    `${company.name ?? ""} ${companyOwnerName(company)} ${(company.regions ?? []).join(" ")} ${company.city ?? ""} ${company.state ?? ""} ${company.country ?? ""}`
+    `${company.name ?? ''} ${companyOwnerName(company)} ${(company.regions ?? []).join(' ')} ${company.city ?? ''} ${company.state ?? ''} ${company.country ?? ''}`
       .toLowerCase()
       .includes(normalizedCompanySearch);
   const visibleMainCompanies = mainCompanies.filter(
@@ -998,9 +1094,20 @@ export function MeetingModal({
     );
     setOpenCompanyId(match?.id ?? null);
   }, [normalizedCompanySearch, companies]);
+  const visibleDeals = form.companyId
+    ? deals.filter((deal) => deal.companyId === form.companyId)
+    : [];
+  useEffect(() => {
+    if (
+      form.dealId &&
+      form.companyId &&
+      !visibleDeals.some((deal) => deal.id === form.dealId)
+    )
+      update('dealId', '');
+  }, [form.companyId, deals]);
   const filteredContacts = contacts
     .filter((contact) =>
-      `${optionName(contact)} ${contact.email ?? ""}`
+      `${optionName(contact)} ${contact.email ?? ''}`
         .toLowerCase()
         .includes(contactSearch.toLowerCase()),
     )
@@ -1013,7 +1120,7 @@ export function MeetingModal({
       >
         <div className="flex items-center justify-between border-b px-5 py-4">
           <h2 className="text-lg font-bold">
-            {meeting ? "Edit meeting" : "Create meeting"}
+            {meeting ? 'Edit meeting' : 'Create meeting'}
           </h2>
           <button type="button" onClick={onClose} aria-label="Close">
             <X className="h-5 w-5" />
@@ -1026,7 +1133,7 @@ export function MeetingModal({
               className="mt-1 w-full rounded-md border px-3 py-2 font-normal"
               required
               value={form.name}
-              onChange={(event) => update("name", event.target.value)}
+              onChange={(event) => update('name', event.target.value)}
             />
           </label>
           <label
@@ -1043,7 +1150,7 @@ export function MeetingModal({
                 setCompanySearch(event.target.value);
                 setCompanyOpen(true);
                 if (!event.target.value) {
-                  update("companyId", "");
+                  update('companyId', '');
                   setOpenCompanyId(null);
                 }
               }}
@@ -1066,7 +1173,7 @@ export function MeetingModal({
                           <button
                             className="grid h-9 w-9 shrink-0 place-items-center text-[#516f90] hover:bg-[#f7f9fb]"
                             type="button"
-                            aria-label={`${flyoutOpen ? "Collapse" : "Expand"} ${main.name} sub-companies`}
+                            aria-label={`${flyoutOpen ? 'Collapse' : 'Expand'} ${main.name} sub-companies`}
                             onClick={() =>
                               setOpenCompanyId((current) =>
                                 current === main.id ? null : main.id,
@@ -1075,7 +1182,7 @@ export function MeetingModal({
                           >
                             {hasChildren ? (
                               <ChevronRight
-                                className={`h-4 w-4 transition-transform ${flyoutOpen ? "rotate-0" : ""}`}
+                                className={`h-4 w-4 transition-transform ${flyoutOpen ? 'rotate-0' : ''}`}
                               />
                             ) : null}
                           </button>
@@ -1083,9 +1190,9 @@ export function MeetingModal({
                             className="flex-1 px-2 py-2 text-left text-sm font-semibold hover:bg-[#f7f9fb]"
                             type="button"
                             onClick={() => {
-                              update("companyId", main.id);
+                              update('companyId', main.id);
                               setCompanySearch(
-                                `${main.name ?? ""}${main.owner?.name || main.regions?.length ? ` · ${main.owner?.name ? `Owner: ${main.owner.name}` : "No owner"} · ${main.regions?.length ? main.regions.join(", ") : "No regions"}` : ""}`,
+                                `${main.name ?? ''}${main.owner?.name || main.regions?.length ? ` · ${main.owner?.name ? `Owner: ${main.owner.name}` : 'No owner'} · ${main.regions?.length ? main.regions.join(', ') : 'No regions'}` : ''}`,
                               );
                               setCompanyOpen(false);
                               setOpenCompanyId(null);
@@ -1096,11 +1203,11 @@ export function MeetingModal({
                           <span className="hidden truncate px-2 text-xs font-normal text-[#718096] sm:inline">
                             {main.owner?.name
                               ? `Owner: ${main.owner.name}`
-                              : "No owner"}{" "}
-                            ·{" "}
+                              : 'No owner'}{' '}
+                            ·{' '}
                             {main.regions?.length
-                              ? main.regions.join(", ")
-                              : "No regions"}
+                              ? main.regions.join(', ')
+                              : 'No regions'}
                           </span>
                         </div>
                         {flyoutOpen && hasChildren ? (
@@ -1112,12 +1219,12 @@ export function MeetingModal({
                               <p className="mt-1 text-xs text-[#516f90]">
                                 {main.owner?.name
                                   ? `Owner: ${main.owner.name}`
-                                  : "No owner"}
+                                  : 'No owner'}
                               </p>
                               <p className="mt-1 text-xs text-[#516f90]">
                                 {main.regions?.length
-                                  ? `Regions: ${main.regions.join(", ")}`
-                                  : "No regions"}
+                                  ? `Regions: ${main.regions.join(', ')}`
+                                  : 'No regions'}
                               </p>
                             </div>
                             <p className="mt-3 mb-1 text-[11px] font-bold uppercase tracking-wide text-[#8293a6]">
@@ -1137,8 +1244,8 @@ export function MeetingModal({
                                     type="button"
                                     key={child.id}
                                     onClick={() => {
-                                      update("companyId", child.id);
-                                      setCompanySearch(child.name ?? "");
+                                      update('companyId', child.id);
+                                      setCompanySearch(child.name ?? '');
                                       setCompanyOpen(false);
                                       setOpenCompanyId(null);
                                     }}
@@ -1162,8 +1269,8 @@ export function MeetingModal({
                     className="w-full border-t px-3 py-2 text-left text-sm text-red-700"
                     type="button"
                     onClick={() => {
-                      update("companyId", "");
-                      setCompanySearch("");
+                      update('companyId', '');
+                      setCompanySearch('');
                       setCompanyOpen(false);
                       setOpenCompanyId(null);
                     }}
@@ -1180,34 +1287,35 @@ export function MeetingModal({
               className="mt-1 w-full rounded-md border px-3 py-2 font-normal"
               required
               type="datetime-local"
+              min={currentDateTimeLocal()}
               value={form.activityAt}
-              onChange={(event) => update("activityAt", event.target.value)}
+              onChange={(event) => update('activityAt', event.target.value)}
             />
           </label>
           <SelectField
             label="Activity assigned to"
             value={form.ownerId}
             options={users}
-            onChange={(value) => update("ownerId", value)}
+            onChange={(value) => update('ownerId', value)}
           />
           <SelectField
             label="Call and meeting type"
             value={form.type}
             values={types}
-            onChange={(value) => update("type", value)}
+            onChange={(value) => update('type', value)}
           />
           <SelectField
             label="Meeting outcome"
             value={form.outcome}
             values={outcomes}
-            onChange={(value) => update("outcome", value)}
+            onChange={(value) => update('outcome', value)}
           />
           <label className="font-semibold">
             Meeting location
             <input
               className="mt-1 w-full rounded-md border px-3 py-2 font-normal"
               value={form.location}
-              onChange={(event) => update("location", event.target.value)}
+              onChange={(event) => update('location', event.target.value)}
             />
           </label>
           <label ref={contactMenuRef} className="relative font-semibold">
@@ -1220,7 +1328,7 @@ export function MeetingModal({
               onChange={(event) => {
                 setContactSearch(event.target.value);
                 setContactOpen(true);
-                if (!event.target.value) update("contactId", "");
+                if (!event.target.value) update('contactId', '');
               }}
             />
             {contactOpen ? (
@@ -1232,9 +1340,9 @@ export function MeetingModal({
                       type="button"
                       key={contact.id}
                       onClick={() => {
-                        update("contactId", contact.id);
+                        update('contactId', contact.id);
                         setContactSearch(
-                          `${optionName(contact)}${contact.email ? ` (${contact.email})` : ""}`,
+                          `${optionName(contact)}${contact.email ? ` (${contact.email})` : ''}`,
                         );
                         setContactOpen(false);
                       }}
@@ -1243,7 +1351,7 @@ export function MeetingModal({
                         {optionName(contact)}
                       </span>
                       <span className="block text-xs text-[#516f90]">
-                        {contact.email || "No email"}
+                        {contact.email || 'No email'}
                       </span>
                     </button>
                   ))
@@ -1257,8 +1365,8 @@ export function MeetingModal({
                     className="w-full border-t px-3 py-2 text-left text-sm text-red-700"
                     type="button"
                     onClick={() => {
-                      update("contactId", "");
-                      setContactSearch("");
+                      update('contactId', '');
+                      setContactSearch('');
                       setContactOpen(false);
                     }}
                   >
@@ -1271,8 +1379,8 @@ export function MeetingModal({
           <SelectField
             label="Meeting deal"
             value={form.dealId}
-            options={deals}
-            onChange={(value) => update("dealId", value)}
+            options={visibleDeals}
+            onChange={(value) => update('dealId', value)}
           />
         </div>
         <div className="flex justify-end gap-3 border-t px-5 py-4">
@@ -1288,7 +1396,7 @@ export function MeetingModal({
             disabled={saving}
             type="submit"
           >
-            {saving ? "Saving..." : meeting ? "Save changes" : "Create meeting"}
+            {saving ? 'Saving...' : meeting ? 'Save changes' : 'Create meeting'}
           </button>
         </div>
       </form>
@@ -1309,26 +1417,87 @@ function SelectField({
   values?: string[];
   onChange: (value: string) => void;
 }) {
-  const coloredOutcome = label === "Meeting outcome";
+  const coloredOutcome = label === 'Meeting outcome';
+  const displayOption = (option: Option) => {
+    const role =
+      option.designation ||
+      (Array.isArray(option.roles)
+        ? option.roles
+            .map((item) => (typeof item === 'string' ? item : item.role?.name))
+            .filter(Boolean)
+            .join(', ')
+        : '');
+    return `${optionName(option)}${role ? ` (${role})` : ''}`;
+  };
+  const isAssignee = true;
   return (
     <label className="font-semibold">
       {label}
-      <select
-        className={`mt-1 w-full rounded-md border bg-white px-3 py-2 font-normal ${coloredOutcome ? outcomeClass(value) : ""}`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">--</option>
-        {options?.map((option) => (
-          <option key={option.id} value={option.id}>
-            {optionName(option)}
-            {option.email ? ` (${option.email})` : ""}
-          </option>
-        ))}
-        {values?.map((item) => (
-          <option key={item}>{item}</option>
-        ))}
-      </select>
+      {isAssignee ? (
+        <Creatable
+          className="mt-1 font-normal"
+          classNamePrefix="meeting-select"
+          isClearable
+          isValidNewOption={() => false}
+          options={[
+            ...(options ?? []).map((option) => ({
+              value: option.id,
+              label: displayOption(option),
+            })),
+            ...(values ?? []).map((item) => ({ value: item, label: item })),
+          ]}
+          placeholder="--"
+          value={
+            [
+              ...(options ?? []).map((option) => ({
+                value: option.id,
+                label: displayOption(option),
+              })),
+              ...(values ?? []).map((item) => ({ value: item, label: item })),
+            ].find((option) => option.value === value) ?? null
+          }
+          onChange={(selected) => onChange(selected?.value ?? '')}
+          styles={{
+            control: (base, state) => ({
+              ...base,
+              minHeight: 42,
+              borderColor: state.isFocused ? '#ff6848' : '#cbd6e2',
+              boxShadow: state.isFocused ? '0 0 0 1px #ff6848' : 'none',
+              borderRadius: 6,
+              '&:hover': { borderColor: '#ff6848' },
+            }),
+            option: (base, state) => ({
+              ...base,
+              color: state.isFocused ? '#e9572f' : '#213343',
+              backgroundColor: state.isFocused ? '#fff1eb' : 'white',
+              cursor: 'pointer',
+            }),
+            menu: (base) => ({
+              ...base,
+              zIndex: 50,
+              borderRadius: 8,
+              overflow: 'hidden',
+            }),
+          }}
+        />
+      ) : (
+        <select
+          className={`mt-1 w-full rounded-md border bg-white px-3 py-2 font-normal ${coloredOutcome ? outcomeClass(value) : ''}`}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="">--</option>
+          {options?.map((option) => (
+            <option key={option.id} value={option.id}>
+              {displayOption(option)}
+              {option.email ? ` (${option.email})` : ''}
+            </option>
+          ))}
+          {values?.map((item) => (
+            <option key={item}>{item}</option>
+          ))}
+        </select>
+      )}
       {coloredOutcome && value ? (
         <span
           className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${outcomeClass(value)}`}
@@ -1350,7 +1519,7 @@ function OutcomeDropdown({
   label: string;
 }) {
   const [open, setOpen] = useState(false);
-  const selected = value || "";
+  const selected = value || '';
   return (
     <div className="relative inline-block text-left">
       <button
@@ -1360,22 +1529,22 @@ function OutcomeDropdown({
         type="button"
         onClick={() => setOpen((current) => !current)}
       >
-        {selected || "--"}
+        {selected || '--'}
         <ChevronDown className="float-right mt-0.5 h-3.5 w-3.5" />
       </button>
       {open ? (
         <div className="absolute right-0 z-30 mt-1 w-36 overflow-hidden rounded-md border border-[#9fb3c8] bg-white p-1 shadow-xl">
-          {["", ...outcomes].map((item) => (
+          {['', ...outcomes].map((item) => (
             <button
-              className={`block w-full rounded px-2 py-1.5 text-left text-xs font-semibold ${item ? outcomeClass(item) : "text-slate-600"}`}
-              key={item || "empty"}
+              className={`block w-full rounded px-2 py-1.5 text-left text-xs font-semibold ${item ? outcomeClass(item) : 'text-slate-600'}`}
+              key={item || 'empty'}
               type="button"
               onClick={() => {
                 onChange(item);
                 setOpen(false);
               }}
             >
-              {item || "No outcome"}
+              {item || 'No outcome'}
             </button>
           ))}
         </div>
