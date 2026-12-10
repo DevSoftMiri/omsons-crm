@@ -39,6 +39,28 @@ const parseActivityDate = (value: unknown) => {
 export class MeetingsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private readonly reminderOffsets = [
+    { minutes: 10080, label: "1 week before" },
+    { minutes: 1440, label: "1 day before" },
+    { minutes: 60, label: "1 hour before" },
+    { minutes: 30, label: "30 minutes before" },
+    { minutes: 0, label: "At meeting time" },
+  ] as const;
+
+  private async syncReminders(meetingId: string, activityAt: Date) {
+    const now = Date.now();
+    await this.prisma.meetingReminder.deleteMany({ where: { meetingId } });
+    const reminders = this.reminderOffsets
+      .map((item) => ({
+        meetingId,
+        offsetMin: item.minutes,
+        remindAt: new Date(activityAt.getTime() - item.minutes * 60_000),
+      }))
+      .filter((item) => item.remindAt.getTime() > now);
+    if (reminders.length)
+      await this.prisma.meetingReminder.createMany({ data: reminders });
+  }
+
   async list(query: Record<string, string>, user: AccessUser) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
@@ -104,6 +126,7 @@ export class MeetingsService {
       data: (await this.data(body, user)) as any,
       select,
     });
+    await this.syncReminders(meeting.id, meeting.activityAt);
     if (meeting.contactId)
       await this.prisma.activity.create({
         data: {
@@ -133,6 +156,8 @@ export class MeetingsService {
       )) as any,
       select,
     });
+    if (body.activityAt !== undefined)
+      await this.syncReminders(meeting.id, meeting.activityAt);
     if (meeting.contactId)
       await this.prisma.activity.create({
         data: {
@@ -154,6 +179,60 @@ export class MeetingsService {
     if (!existing || !canAccessOwner(user, existing.ownerId))
       throw new NotFoundException("Meeting not found");
     return this.prisma.meeting.delete({ where: { id }, select: { id: true } });
+  }
+
+  async reminders(user: AccessUser) {
+    const reminders = await this.prisma.meetingReminder.findMany({
+      where: {
+        dismissed: false,
+        remindAt: { lte: new Date() },
+        meeting: { ownerId: { in: visibleOwnerIds(user) } },
+      },
+      select: {
+        id: true,
+        remindAt: true,
+        offsetMin: true,
+        meeting: {
+          select: {
+            id: true,
+            name: true,
+            activityAt: true,
+            location: true,
+            owner: { select: { id: true, name: true } },
+            contact: { select: { firstName: true, lastName: true } },
+            company: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { remindAt: "desc" },
+      take: 25,
+    });
+    return reminders.map((reminder) => ({
+      id: `meeting-${reminder.id}`,
+      kind: "meeting" as const,
+      title: reminder.meeting.name,
+      remindAt: reminder.remindAt,
+      dueAt: reminder.meeting.activityAt,
+      offsetMin: reminder.offsetMin,
+      meetingId: reminder.meeting.id,
+      location: reminder.meeting.location,
+      owner: reminder.meeting.owner,
+      contact: reminder.meeting.contact,
+      company: reminder.meeting.company,
+    }));
+  }
+
+  async dismissReminders(id: string, user: AccessUser) {
+    const meeting = await this.prisma.meeting.findUnique({
+      where: { id },
+      select: { ownerId: true },
+    });
+    if (!meeting || !canAccessOwner(user, meeting.ownerId))
+      throw new NotFoundException("Meeting not found");
+    return this.prisma.meetingReminder.updateMany({
+      where: { meetingId: id, dismissed: false },
+      data: { dismissed: true },
+    });
   }
 
   async importRecords(

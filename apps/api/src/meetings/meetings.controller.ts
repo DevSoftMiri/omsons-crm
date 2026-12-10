@@ -9,6 +9,9 @@ export class MeetingsController {
   @Get()
   list(@Query() query: Record<string, string>, @CurrentUser() user: { sub: string; roles: string[] }) { return this.meetings.list(query, user); }
 
+  @Get("reminders")
+  reminders(@CurrentUser() user: { sub: string; roles: string[]; scopeIds?: string[] }) { return this.meetings.reminders(user); }
+
   @Post()
   create(@Body() body: Record<string, unknown>, @CurrentUser() user: { sub: string; roles: string[] }) { return this.meetings.create(body, user); }
 
@@ -20,4 +23,7 @@ export class MeetingsController {
 
   @Delete(":id")
   remove(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[] }) { return this.meetings.remove(id, user); }
+
+  @Post(":id/reminders/dismiss")
+  dismissReminders(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[]; scopeIds?: string[] }) { return this.meetings.dismissReminders(id, user); }
 }

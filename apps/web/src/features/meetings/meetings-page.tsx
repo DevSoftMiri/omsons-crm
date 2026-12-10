@@ -1002,6 +1002,7 @@ export function MeetingModal({
     if (root) cleanText(root);
   }, [companyOpen, companies]);
   const [saving, setSaving] = useState(false);
+  const automaticReminders: Array<{ minutes: number; label: string; date: Date }> = [];
   const update = (key: keyof FormState, value: string) =>
     setForm((current) => ({ ...current, [key]: value }));
   const submit = async (event: React.FormEvent) => {
@@ -1292,6 +1293,39 @@ export function MeetingModal({
               onChange={(event) => update('activityAt', event.target.value)}
             />
           </label>
+          <div className="hidden rounded-lg border border-[#dbe4ed] bg-[#f8fafc] p-3 text-sm sm:col-span-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="sr-only">Automatic reminders</p>
+                <p className="mt-0.5 text-xs font-normal text-[#718096]">
+                  Future reminders are created automatically for the meeting owner.
+                </p>
+              </div>
+              <span className="rounded-full bg-[#e6f5f3] px-2 py-1 text-xs font-semibold text-[#006b70]">
+                {automaticReminders.length} scheduled
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {automaticReminders.length ? (
+                automaticReminders.map((reminder) => (
+                  <span
+                    className="rounded-md border border-[#cbd6e2] bg-white px-2 py-1 text-xs font-normal text-[#516f90]"
+                    key={reminder.minutes}
+                  >
+                    {reminder.label} ·{' '}
+                    {reminder.date.toLocaleString('en-IN', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}
+                  </span>
+                ))
+              ) : (
+                <span className="text-xs font-normal text-[#b54708]">
+                  No future reminder can be scheduled for this time.
+                </span>
+              )}
+            </div>
+          </div>
           <SelectField
             label="Activity assigned to"
             value={form.ownerId}

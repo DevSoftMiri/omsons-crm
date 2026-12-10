@@ -125,12 +125,15 @@ export function ContactsPage() {
   );
   const [actionError, setActionError] = useState('');
   const [actionContactId, setActionContactId] = useState<string | null>(null);
-  const loadContacts = useCallback(async (showLoading = true, signal?: AbortSignal) => {
+  const loadVersion = useRef(0);
+  const loadContacts = useCallback(async (showLoading = true) => {
+    const version = ++loadVersion.current;
     if (showLoading) setLoading(true);
     setError('');
     try {
-      const response = await fetch(`${API_URL}/contacts?page=1&limit=100`, { headers: createHeaders(createIdempotencyKey()), signal });
+      const response = await fetch(`${API_URL}/contacts?page=1&limit=100`, { headers: createHeaders(createIdempotencyKey()) });
       const payload = await response.json().catch(() => null);
+      if (version !== loadVersion.current) return;
       if (!response.ok) throw new Error('Unable to load contacts');
       const value = payload as {
         data?: ContactRecord[];
@@ -146,18 +149,20 @@ export function ContactsPage() {
               : [],
       );
     } catch (caught) {
-      if (caught instanceof DOMException && caught.name === 'AbortError') return;
+      if (version !== loadVersion.current) return;
       setError(
         caught instanceof Error ? caught.message : 'Unable to load contacts',
       );
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => void loadContacts(true, controller.signal), 150);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    const timer = window.setTimeout(() => void loadContacts(true), 150);
+    return () => {
+      window.clearTimeout(timer);
+      loadVersion.current += 1;
+    };
   }, [loadContacts]);
   useEffect(() => {
     const closeMenu = (event: MouseEvent) => {

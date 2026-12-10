@@ -25,6 +25,7 @@ import { MeetingsModule } from "./meetings/meetings.module";
 import { NotesModule } from "./notes/notes.module";
 import { TasksModule } from "./tasks/tasks.module";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
+import { ReportsModule } from "./reports/reports.module";
 
 const crmCrudModules = [
   ["RolesModule", "roles"],
@@ -35,7 +36,6 @@ const crmCrudModules = [
   ["ActivitiesModule", "activities"],
   ["FollowUpsModule", "follow-ups"],
   ["VisitsModule", "visits"],
-  ["ReportsModule", "reports"],
   ["NotificationsModule", "notifications"],
   ["IntegrationsModule", "integrations"],
   ["FilesModule", "files"],
@@ -71,6 +71,7 @@ const queueModules = queueEnabled ? [
     MeetingsModule,
     NotesModule,
     TasksModule,
+    ReportsModule,
     DashboardModule,
     SegmentsModule,
     AuditLogsModule,

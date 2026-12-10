@@ -372,6 +372,7 @@ model Meeting {
   contact    Contact? @relation(fields: [contactId], references: [id])
   deal       Deal?    @relation(fields: [dealId], references: [id])
   owner      User?    @relation(fields: [ownerId], references: [id])
+  reminders  MeetingReminder[]
 
   @@index([activityAt])
   @@index([ownerId])
@@ -380,6 +381,22 @@ model Meeting {
   @@index([contactId])
   @@index([dealId])
   @@index([companyId])
+}
+
+model MeetingReminder {
+  id         String   @id @default(cuid())
+  meetingId  String
+  remindAt   DateTime
+  offsetMin  Int
+  dismissed  Boolean  @default(false)
+  delivered  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  meeting    Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, offsetMin])
+  @@index([remindAt, dismissed, delivered])
+  @@index([meetingId])
 }
 
 model Note {

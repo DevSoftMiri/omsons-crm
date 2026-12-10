@@ -2,6 +2,7 @@
 
 import {
   Bell,
+  BarChart3,
   CalendarDays,
   CheckSquare,
   ClipboardList,
@@ -16,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 
@@ -29,7 +30,7 @@ const navigationItems = [
   ["Meetings", CalendarDays, "/meetings"],
   ["Segments", CalendarDays, "/segments"],
   ["Events", CalendarDays, "#"],
-  ["Ads", Bell, "#"],
+  ["Reports", BarChart3, "/reports"],
   ["Buyer Intent", Store, "#"],
   ["Brand", Settings, "#"],
 ] as const;
@@ -41,7 +42,9 @@ export function AppShell({
   children: React.ReactNode;
   compact?: boolean;
 }) {
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
   const { user, loading, logout } = useAuth();
+  const router = useRouter();
   const displayRole = user?.roles?.some(
     (role) => role.toLowerCase() === "admin",
   )
@@ -59,8 +62,13 @@ export function AppShell({
   const [reminders, setReminders] = useState<
     Array<{
       id: string;
+      kind: "task" | "meeting";
       title: string;
       dueAt?: string | null;
+      remindAt?: string | null;
+      meetingId?: string;
+      location?: string | null;
+      contact?: { firstName?: string; lastName?: string | null } | null;
       company?: { name?: string } | null;
     }>
   >([]);
@@ -116,11 +124,33 @@ export function AppShell({
     let active = true;
     const loadReminders = async () => {
       try {
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api"}/tasks/reminders`,
-          { cache: "no-store" },
-        );
-        if (active && response.ok) setReminders(await response.json());
+        const [taskResponse, meetingResponse] = await Promise.all([
+          fetch(`${apiUrl}/tasks/reminders`, { cache: "no-store" }),
+          fetch(`${apiUrl}/meetings/reminders`, { cache: "no-store" }),
+        ]);
+        const taskReminders = taskResponse.ok ? await taskResponse.json() : [];
+        const meetingReminders = meetingResponse.ok
+          ? await meetingResponse.json()
+          : [];
+        if (active)
+          setReminders([
+            ...((Array.isArray(taskReminders) ? taskReminders : []) as Array<{
+              id: string;
+              title: string;
+              dueAt?: string | null;
+              company?: { name?: string } | null;
+            }>).map((item) => ({ ...item, kind: "task" as const })),
+            ...((Array.isArray(meetingReminders) ? meetingReminders : []) as Array<{
+              id: string;
+              title: string;
+              dueAt?: string | null;
+              remindAt?: string | null;
+              meetingId: string;
+              location?: string | null;
+              contact?: { firstName?: string; lastName?: string | null } | null;
+              company?: { name?: string } | null;
+            }>).map((item) => ({ ...item, kind: "meeting" as const })),
+          ]);
       } catch {
         /* Notifications remain available when the API reconnects. */
       }
@@ -193,6 +223,8 @@ export function AppShell({
                           ? pathname.startsWith("/products")
                           : href === "/meetings"
                             ? pathname.startsWith("/meetings")
+                          : href === "/reports"
+                            ? pathname.startsWith("/reports")
                             : href === "/tasks"
                               ? pathname.startsWith("/tasks")
                               : href === "/segments"
@@ -209,7 +241,13 @@ export function AppShell({
                       }`}
                       href={href}
                       key={label}
-                      onClick={() => setMobileNavOpen(false)}
+                      onClick={(event) => {
+                        setMobileNavOpen(false);
+                        if (href === "/reports") {
+                          event.preventDefault();
+                          router.push("/reports");
+                        }
+                      }}
                     >
                       <Icon className="h-4 w-4" />
                       {!sidebarCollapsed ? label : null}
@@ -336,22 +374,50 @@ export function AppShell({
                   </div>
                   {reminders.length ? (
                     <div className="max-h-80 overflow-y-auto">
-                      {reminders.map((item) => (
-                        <Link
-                          className="block border-b px-1 py-3 last:border-0 hover:bg-[#f7f9fb]"
-                          href={`/tasks`}
-                          key={item.id}
-                          onClick={() => setNotificationsOpen(false)}
-                        >
-                          <p className="text-sm font-semibold">{item.title}</p>
-                          <p className="mt-1 text-xs text-[#718096]">
-                            Reminder due
-                            {item.company?.name
-                              ? ` · ${item.company.name}`
-                              : ""}
-                          </p>
-                        </Link>
-                      ))}
+                      {reminders.map((item) => {
+                        const contactName = item.contact
+                          ? `${item.contact.firstName ?? ""} ${item.contact.lastName ?? ""}`.trim()
+                          : "";
+                        return (
+                          <div className="border-b px-1 py-3 last:border-0" key={item.id}>
+                            <Link
+                              className="block hover:bg-[#f7f9fb]"
+                              href={item.kind === "meeting" ? "/meetings" : "/tasks"}
+                              onClick={() => setNotificationsOpen(false)}
+                            >
+                              <p className="text-sm font-semibold">
+                                {item.kind === "meeting" ? "Meeting: " : "Task: "}
+                                {item.title}
+                              </p>
+                              <p className="mt-1 text-xs text-[#718096]">
+                                {item.kind === "meeting" ? "Scheduled" : "Reminder due"}
+                                {item.dueAt
+                                  ? ` · ${new Date(item.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}`
+                                  : ""}
+                              </p>
+                              {item.company?.name || contactName || item.location ? (
+                                <p className="mt-1 text-xs text-[#718096]">
+                                  {[item.company?.name, contactName, item.location]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </p>
+                              ) : null}
+                            </Link>
+                            {item.kind === "meeting" && item.meetingId ? (
+                              <button
+                                className="mt-2 text-xs font-semibold text-[#d94720] hover:underline"
+                                type="button"
+                                onClick={async () => {
+                                  await fetch(`${apiUrl}/meetings/${item.meetingId}/reminders/dismiss`, { method: "POST" });
+                                  setReminders((current) => current.filter((reminder) => reminder.meetingId !== item.meetingId));
+                                }}
+                              >
+                                Don’t remind me again
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="py-6 text-center text-sm text-[#718096]">
