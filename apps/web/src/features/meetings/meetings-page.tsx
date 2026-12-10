@@ -113,7 +113,8 @@ const outcomeStyles: Record<string, string> = {
 };
 const outcomeClass = (value?: string | null) =>
   outcomeStyles[value ?? ''] ?? 'border-slate-200 bg-slate-50 text-slate-700';
-const meetingSelectStyles: StylesConfig<Option, false> = {
+type UserSelectOption = { value: string; label: string };
+const meetingSelectStyles: StylesConfig<UserSelectOption, false> = {
   control: (base, state) => ({
     ...base,
     minHeight: 40,
