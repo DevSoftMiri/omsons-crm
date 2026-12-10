@@ -24,7 +24,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { localDateTimeToIso, toLocalDateTimeInput } from '@/lib/date-time';
 import { useAuth } from '@/features/auth/auth-provider';
 import Creatable from 'react-select/creatable';
-import Select from 'react-select';
+import Select, { type StylesConfig } from 'react-select';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 export type Meeting = {
@@ -113,8 +113,8 @@ const outcomeStyles: Record<string, string> = {
 };
 const outcomeClass = (value?: string | null) =>
   outcomeStyles[value ?? ''] ?? 'border-slate-200 bg-slate-50 text-slate-700';
-const meetingSelectStyles = {
-  control: (base: any, state: any) => ({
+const meetingSelectStyles: StylesConfig<Option, false> = {
+  control: (base, state) => ({
     ...base,
     minHeight: 40,
     borderColor: state.isFocused ? '#ff6848' : '#9fb3c8',
@@ -122,7 +122,7 @@ const meetingSelectStyles = {
     borderRadius: 999,
     '&:hover': { borderColor: '#ff6848' },
   }),
-  option: (base: any, state: any) => ({
+  option: (base, state) => ({
     ...base,
     backgroundColor: state.isFocused ? '#fff1eb' : 'white',
     color: state.isFocused ? '#e9572f' : '#213343',
