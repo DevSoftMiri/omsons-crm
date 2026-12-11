@@ -212,10 +212,23 @@ export function DealsPage() {
   const selectedPipeline = (Array.isArray(pipelines) ? pipelines : []).find(
     (item) => item.id === selectedPipelineId,
   );
-  const requestContext = JSON.stringify([user?.id, dealScope, companyId, selectedPipeline?.name ?? '']);
+  const requestContext = JSON.stringify([
+    user?.id,
+    dealScope,
+    companyId,
+    selectedPipeline?.name ?? '',
+  ]);
   const activeContext = useRef(requestContext);
   activeContext.current = requestContext;
-  const visibleDeals = useMemo(() => loadedContext === requestContext ? deals.filter((deal) => dealScope !== 'mine' || deal.ownerId === user?.id) : [], [loadedContext, requestContext, deals, dealScope, user?.id]);
+  const visibleDeals = useMemo(
+    () =>
+      loadedContext === requestContext
+        ? deals.filter(
+            (deal) => dealScope !== 'mine' || deal.ownerId === user?.id,
+          )
+        : [],
+    [loadedContext, requestContext, deals, dealScope, user?.id],
+  );
   const showDealsLoading = dealsLoading || loadedContext !== requestContext;
   useEffect(() => {
     setCompaniesLoading(true);
@@ -290,29 +303,54 @@ export function DealsPage() {
     async (pipelineName?: string, signal?: AbortSignal) => {
       if (!user?.id || activeContext.current !== requestContext) return;
       const sequence = ++requestSequence.current;
-      const isCurrent = () => !signal?.aborted && activeContext.current === requestContext && requestSequence.current === sequence;
-      setDealsRefreshing(true); setDealsLoading(true); setDealsError('');
+      const isCurrent = () =>
+        !signal?.aborted &&
+        activeContext.current === requestContext &&
+        requestSequence.current === sequence;
+      setDealsRefreshing(true);
+      setDealsLoading(true);
+      setDealsError('');
       try {
         const response = await fetch(
           `${API_URL}/deals?${new URLSearchParams({ scope: dealScope, ...(pipelineName ? { pipeline: pipelineName } : {}), ...(companyId ? { companyId } : {}) })}`,
-          { signal, cache: 'no-store', headers: createHeaders(createIdempotencyKey()) },
+          {
+            signal,
+            cache: 'no-store',
+            headers: createHeaders(createIdempotencyKey()),
+          },
         );
-        if (!response.ok) throw new Error('Unable to load deals. Please try again.');
+        if (!response.ok)
+          throw new Error('Unable to load deals. Please try again.');
         const payload = (await response.json()) as unknown;
         if (!isCurrent()) return;
-        const records = Array.isArray(payload) ? payload as Deal[] : Array.isArray((payload as { data?: unknown })?.data) ? (payload as { data: Deal[] }).data : [];
+        const records = Array.isArray(payload)
+          ? (payload as Deal[])
+          : Array.isArray((payload as { data?: unknown })?.data)
+            ? (payload as { data: Deal[] }).data
+            : [];
         setDeals((current) => {
           const byId = new Map(records.map((record) => [record.id, record]));
-          const retained = current.flatMap((record) => { const updated = byId.get(record.id); if (!updated) return []; byId.delete(record.id); return [updated]; });
+          const retained = current.flatMap((record) => {
+            const updated = byId.get(record.id);
+            if (!updated) return [];
+            byId.delete(record.id);
+            return [updated];
+          });
           return [...retained, ...byId.values()];
         });
         setLoadedContext(requestContext);
       } catch (caught) {
         if (!isCurrent() || isAbortError(caught)) return;
-        setDeals([]); setLoadedContext(requestContext);
-        setDealsError(caught instanceof Error ? caught.message : 'Unable to load deals');
+        setDeals([]);
+        setLoadedContext(requestContext);
+        setDealsError(
+          caught instanceof Error ? caught.message : 'Unable to load deals',
+        );
       } finally {
-        if (isCurrent()) { setDealsLoading(false); setDealsRefreshing(false); }
+        if (isCurrent()) {
+          setDealsLoading(false);
+          setDealsRefreshing(false);
+        }
       }
     },
     [companyId, user?.id, dealScope, requestContext],
@@ -569,29 +607,51 @@ export function DealsPage() {
           </div>
         ) : null}
 
-        {showDealsLoading ? <div role="status" className="p-10 text-center text-sm text-[#516f90]">Loading deals...</div> : dealsError ? <div role="alert" className="p-6 text-red-700">{dealsError}<button className="ml-3 underline" type="button" onClick={() => void loadDeals(selectedPipeline?.name)}>Retry</button></div> : visibleDeals.length === 0 ? (
+        {showDealsLoading ? (
+          <div
+            role="status"
+            className="p-10 text-center text-sm text-[#516f90]"
+          >
+            Loading deals...
+          </div>
+        ) : dealsError ? (
+          <div role="alert" className="p-6 text-red-700">
+            {dealsError}
+            <button
+              className="ml-3 underline"
+              type="button"
+              onClick={() => void loadDeals(selectedPipeline?.name)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : visibleDeals.length === 0 ? (
           <DealsEmptyState onCreateDeal={() => setCreateOpen(true)} />
         ) : null}
 
-        {!showDealsLoading && !dealsError && (viewMode === 'board' ? (
-          <DealsBoard
-            // The board must preserve the user's drag order. Sorting here would
-            // immediately put cards back in alphabetical/property order after a drop.
-            deals={visibleDeals}
-            onCreateDeal={() => setCreateOpen(true)}
-            onCreateTask={(deal) => openActivityForm('task', deal)}
-            onCreateNote={(deal) => openActivityForm('note', deal)}
-            onCreateCall={(deal) => openActivityForm('call', deal)}
-            onCreateEmail={(deal) => openActivityForm('email', deal)}
-            onCreateMeeting={(deal) => openActivityForm('meeting', deal)}
-            onDealsChange={(next) => { if (activeContext.current === requestContext) setDeals(next); }}
-            onDealUpdated={() => loadDeals(selectedPipeline?.name)}
-            stages={selectedPipeline?.stages ?? []}
-            onDealWon={() => setConfettiKey((key) => key + 1)}
-          />
-        ) : (
-          <DealsTableEmpty deals={sortedDeals} />
-        ))}
+        {!showDealsLoading &&
+          !dealsError &&
+          (viewMode === 'board' ? (
+            <DealsBoard
+              // The board must preserve the user's drag order. Sorting here would
+              // immediately put cards back in alphabetical/property order after a drop.
+              deals={visibleDeals}
+              onCreateDeal={() => setCreateOpen(true)}
+              onCreateTask={(deal) => openActivityForm('task', deal)}
+              onCreateNote={(deal) => openActivityForm('note', deal)}
+              onCreateCall={(deal) => openActivityForm('call', deal)}
+              onCreateEmail={(deal) => openActivityForm('email', deal)}
+              onCreateMeeting={(deal) => openActivityForm('meeting', deal)}
+              onDealsChange={(next) => {
+                if (activeContext.current === requestContext) setDeals(next);
+              }}
+              onDealUpdated={() => loadDeals(selectedPipeline?.name)}
+              stages={selectedPipeline?.stages ?? []}
+              onDealWon={() => setConfettiKey((key) => key + 1)}
+            />
+          ) : (
+            <DealsTableEmpty deals={sortedDeals} />
+          ))}
 
         <div className="flex items-center justify-between border-t border-[#dbe4ed] px-2 py-3">
           <span className="inline-flex rounded-full bg-[#f2f5f8] px-6 py-3 text-sm font-bold">
