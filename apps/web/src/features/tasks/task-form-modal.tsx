@@ -1,7 +1,7 @@
 "use client";
 import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 export type SharedTask = {
   id: string;
@@ -23,11 +23,10 @@ export type SharedTask = {
 export type TaskFormOption = {
   id: string;
   name: string;
+  ownerId?: string | null;
   designation?: string | null;
 };
 type ReminderMode = "" | "0" | "30" | "60" | "1440" | "10080" | "custom";
-const reminderMode = "";
-const setReminderMode = (_value: ReminderMode) => undefined;
 const localValue = (value?: string | null) => {
   if (!value) return "";
   const d = new Date(value);
@@ -80,7 +79,11 @@ export function TaskFormModal({
     localValue(task?.reminderAt),
   );
   const [assigneeId, setAssigneeId] = useState(
-    task?.assigneeId || task?.assignee?.id || currentUserId || "",
+    task?.assigneeId ||
+      task?.assignee?.id ||
+      company?.ownerId ||
+      currentUserId ||
+      "",
   );
   const [companyId, setCompanyId] = useState(
     company?.id || task?.companyId || "",
@@ -90,6 +93,13 @@ export function TaskFormModal({
   const [queue, setQueue] = useState(task?.queue || "");
   const [status, setStatus] = useState(task?.status || "TODO");
   const [notes, setNotes] = useState(task?.notes || "");
+  const editorRef = useRef<HTMLDivElement>(null);
+  const selectionRef = useRef<Range | null>(null);
+  const [activeFormat, setActiveFormat] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dueDate = useMemo(() => (dueAt ? new Date(dueAt) : null), [dueAt]);
@@ -162,39 +172,42 @@ export function TaskFormModal({
       .forEach((input) => {
         input.min = minDateTime;
       });
-    const reminder =
-      document.querySelector<HTMLSelectElement>("select[data-task-reminder]") ||
-      document.querySelector<HTMLSelectElement>("form select");
-    if (reminder) {
-      reminder.classList.add(
-        "h-11",
-        "border-[#b8c5d1]",
-        "bg-white",
-        "text-[#213343]",
-        "shadow-sm",
-        "focus:border-[#005b5d]",
-        "focus:ring-2",
-        "focus:ring-[#005b5d]/15",
-      );
-      const due = dueDate?.getTime() || 0;
-      const offsets: Record<string, number> = {
-        "0": 0,
-        "30": 30,
-        "60": 60,
-        "1440": 1440,
-        "10080": 10080,
-      };
-      Array.from(reminder.options).forEach((option) => {
-        const offset = offsets[option.value];
-        if (offset === undefined) return;
-        option.disabled = !due || due - offset * 60000 <= Date.now();
-      });
-      if (reminderMode && reminder.selectedOptions[0]?.disabled) {
-        reminder.value = "";
-        setReminderMode("");
-      }
+  }, [dueDate, minDateTime]);
+  useEffect(() => {
+    if (editorRef.current) editorRef.current.innerHTML = notes || "";
+  }, [task?.id]);
+  const rememberSelection = () => {
+    const selection = window.getSelection();
+    if (
+      selection?.rangeCount &&
+      editorRef.current?.contains(selection.anchorNode)
+    ) {
+      selectionRef.current = selection.getRangeAt(0).cloneRange();
     }
-  }, [dueDate, minDateTime, reminderMode]);
+  };
+  const refreshFormat = () => {
+    setActiveFormat({
+      bold: document.queryCommandState("bold"),
+      italic: document.queryCommandState("italic"),
+      underline: document.queryCommandState("underline"),
+    });
+    rememberSelection();
+  };
+  const format = (command: string, value?: string) => {
+    editorRef.current?.focus();
+    const selection = window.getSelection();
+    if (selectionRef.current && selection) {
+      selection.removeAllRanges();
+      selection.addRange(selectionRef.current);
+    }
+    try {
+      document.execCommand(command, false, value);
+    } catch {
+      // Unsupported browser commands are ignored.
+    }
+    if (editorRef.current) setNotes(editorRef.current.innerHTML);
+    refreshFormat();
+  };
   return (
     <div className="fixed inset-0 z-[100] flex h-dvh items-center justify-center bg-black/30 p-3">
       <form
@@ -325,12 +338,44 @@ export function TaskFormModal({
               </select>
             </label>
           ) : null}
-          <textarea
-            className="mt-5 min-h-32 w-full resize-y border-0 text-sm outline-none"
-            placeholder="Add notes..."
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
+          <div className="mt-5">
+            <div
+              ref={editorRef}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-label="Task notes"
+              data-placeholder="Add notes..."
+              className="min-h-36 overflow-auto text-sm outline-none empty:before:text-[#aaa] empty:before:content-[attr(data-placeholder)]"
+              onInput={(event) => setNotes(event.currentTarget.innerHTML)}
+              onFocus={rememberSelection}
+              onMouseUp={refreshFormat}
+              onKeyUp={refreshFormat}
+            />
+            <div className="mt-4 flex flex-wrap items-center gap-1 border-t pt-3">
+              {[
+                ["bold", "Bold", "bold", "B"],
+                ["italic", "Italic", "italic", "I"],
+                ["underline", "Underline", "underline", "U"],
+              ].map(([key, label, command, text]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={activeFormat[key as keyof typeof activeFormat]}
+                  className={`rounded border px-2 py-1 text-sm font-semibold ${activeFormat[key as keyof typeof activeFormat] ? "border-[#006b70] bg-[#d8eeee] text-[#005c5f]" : "border-transparent text-[#213343] hover:border-[#cbd6e2] hover:bg-[#f7f9fb]"}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => format(command)}
+                >
+                  {key === "bold" ? <strong>{text}</strong> : key === "italic" ? <em>{text}</em> : <u>{text}</u>}
+                </button>
+              ))}
+              <button type="button" aria-label="Remove formatting" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("removeFormat")}>Tt</button>
+              <button type="button" aria-label="Bulleted list" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("insertUnorderedList")}>List</button>
+              <button type="button" aria-label="Numbered list" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("insertOrderedList")}>1. List</button>
+              <button type="button" aria-label="Insert link" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("createLink", window.prompt("Link URL") || "")}>Link</button>
+            </div>
+          </div>
           {error ? (
             <p className="mt-3 rounded bg-red-50 p-2 text-sm text-red-700">
               {error}

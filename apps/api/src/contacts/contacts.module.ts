@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Delete, Get, Module, NotFoundException, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Header, Body, ConflictException, Controller, Delete, Get, Module, NotFoundException, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { JwtModule } from "@nestjs/jwt";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
@@ -8,17 +8,19 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
 
 @Controller("contacts")
-class ContactsController {
+export class ContactsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async list(@Query("search") search = "", @Query("companyId") companyId = "", @Query("page") pageQuery = "1", @Query("limit") limitQuery = "25", @CurrentUser() user: AccessUser) {
+  @Header("Cache-Control", "private, no-store")
+  async list(@Query("search") search = "", @Query("companyId") companyId = "", @Query("page") pageQuery = "1", @Query("limit") limitQuery = "25", @CurrentUser() user: AccessUser, @Query("scope") scope = "all") {
+    if (scope !== "all" && scope !== "mine") throw new BadRequestException("Invalid contact scope");
     const value = search.trim();
     const page = Math.max(1, Number.parseInt(pageQuery, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(limitQuery, 10) || 25));
     const ownerIds = visibleOwnerIds(user);
     const where: Prisma.ContactWhereInput = {
-      ...(companyId ? { companyId } : {}), ...(ownerIds ? { ownerId: { in: ownerIds } } : {}),
+      ...(companyId ? { companyId } : {}), ...(scope === "mine" ? { ownerId: user.sub } : { ownerId: { in: ownerIds } }),
         ...(value
         ? {
             OR: [
@@ -34,6 +36,7 @@ class ContactsController {
       where,
       select: {
         id: true,
+        ownerId: true,
         firstName: true,
         lastName: true,
         email: true,

@@ -103,11 +103,13 @@ export class TasksService {
       if (!body.reminderAt) data.reminderAt = null;
       else if (/^\d+$/.test(String(body.reminderAt)) && data.dueAt instanceof Date) data.reminderAt = new Date(data.dueAt.getTime() - Number(body.reminderAt) * 60_000);
       else data.reminderAt = parseActivityDate(body.reminderAt);
-      const reminder = data.reminderAt as Date;
+      const reminder = data.reminderAt;
       const due = (data.dueAt as Date | undefined) ?? undefined;
-      if (Number.isNaN(reminder.getTime())) throw new BadRequestException("Reminder date is invalid");
-      if (reminder.getTime() <= Date.now()) throw new BadRequestException("A reminder cannot be scheduled in the past");
-      if (due && reminder.getTime() > due.getTime()) throw new BadRequestException("A reminder must be at or before the task due time");
+      if (reminder instanceof Date) {
+        if (Number.isNaN(reminder.getTime())) throw new BadRequestException("Reminder date is invalid");
+        if (reminder.getTime() <= Date.now()) throw new BadRequestException("A reminder cannot be scheduled in the past");
+        if (due && reminder.getTime() > due.getTime()) throw new BadRequestException("A reminder must be at or before the task due time");
+      }
     }
     if (data.status === "COMPLETED" || data.doneAt) data.reminderAt = null;
     if (body.doneAt !== undefined && body.status === undefined) {

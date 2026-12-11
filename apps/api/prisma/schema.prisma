@@ -36,6 +36,8 @@ model User {
   manager          User?      @relation("UserHierarchy", fields: [managerId], references: [id])
   reports          User[]     @relation("UserHierarchy")
   roles            UserRole[]
+  accountBoardColumns AccountBoardColumn[]
+  accountBoardPlacements AccountBoardPlacement[]
   visits           Visit[]
 
   @@index([email])
@@ -143,6 +145,7 @@ model Company {
   subCompanies               Company[]  @relation("CompanyHierarchy")
   contacts                   Contact[]
   deals                      Deal[]
+  boardPlacements            AccountBoardPlacement[]
   dealers                    Dealer[]
   followUps                  FollowUp[]
   leads                      Lead[]
@@ -657,4 +660,28 @@ enum SegmentObject {
   COMPANY
   CONTACT
   DEAL
+}
+
+model AccountBoardColumn {
+  id String @id @default(cuid())
+  ownerId String
+  name String
+  normalizedName String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  placements AccountBoardPlacement[]
+  @@unique([ownerId, normalizedName])
+}
+
+model AccountBoardPlacement {
+  id String @id @default(cuid())
+  ownerId String
+  companyId String
+  columnId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  column AccountBoardColumn @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  @@unique([ownerId, companyId])
+  @@index([columnId])
 }

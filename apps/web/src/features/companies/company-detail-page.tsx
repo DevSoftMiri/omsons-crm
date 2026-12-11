@@ -10,6 +10,7 @@ import { industryOptions } from "./company-industries";
 import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { MeetingModal, type Meeting } from "../meetings/meetings-page";
 import { useAuth } from "@/features/auth/auth-provider";
+import { TaskFormModal } from "@/features/tasks/task-form-modal";
 import { currentLocalDateTimeInput, localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 import {
   Bot,
@@ -264,7 +265,35 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
         </section>
       </div>
       {noteModalOpen && company ? <CreateNoteModal company={company} users={users} onClose={() => setNoteModalOpen(false)} onSaved={async () => { setNoteModalOpen(false); await loadCompany(); }} /> : null}
-      {taskModalOpen && company ? <CreateTaskModal company={company} users={users} task={editingTask} onClose={() => { setTaskModalOpen(false); setEditingTask(null); }} onSaved={async () => { setTaskModalOpen(false); setEditingTask(null); await loadCompany(); }} /> : null}
+      {taskModalOpen && company ? (
+        <TaskFormModal
+          mode="company"
+          company={{
+            id: company.id,
+            name: company.name,
+            ownerId: company.owner?.id || company.ownerId || null,
+          }}
+          task={
+            editingTask
+              ? {
+                  ...editingTask,
+                  assigneeId: editingTask.assignee?.id || null,
+                }
+              : null
+          }
+          users={users}
+          currentUserId={user?.id}
+          onClose={() => {
+            setTaskModalOpen(false);
+            setEditingTask(null);
+          }}
+          onSaved={async () => {
+            setTaskModalOpen(false);
+            setEditingTask(null);
+            await loadCompany();
+          }}
+        />
+      ) : null}
     </AppShell>
   );
 }

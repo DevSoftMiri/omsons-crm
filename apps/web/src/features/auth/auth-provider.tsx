@@ -70,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const handleAuthenticated = (event: Event) => {
       const nextUser = (event as CustomEvent<CurrentUser>).detail;
       if (!nextUser?.id) return;
+      getCache.clear();
       setUser(nextUser);
       setLoading(false);
     };
@@ -102,6 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const cacheable =
         url.startsWith(API_URL) &&
         method === "GET" &&
+        nextInit.cache !== "no-store" &&
         !url.endsWith("/auth/me");
       if (cacheable) {
         const cached = getCache.get(url);

@@ -2,13 +2,8 @@
 
 import { AppShell } from "@/components/layout/app-shell";
 import { CrmPageFrame } from "@/components/ui/crm-page-template";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import Select from "react-select";
+import type { StylesConfig } from "react-select";
 import {
   AlertTriangle,
   Building2,
@@ -64,6 +59,29 @@ const unwrap = (value: unknown): unknown[] =>
     : Array.isArray((value as { data?: unknown })?.data)
       ? (value as { data: unknown[] }).data
       : [];
+type FilterOption = { value: string; label: string };
+const filterSelectStyles: StylesConfig<FilterOption, false> = {
+  control: (base, state) => ({
+    ...base,
+    minHeight: 40,
+    height: 40,
+    borderColor: state.isFocused ? "#007c78" : "#bdc8d3",
+    borderRadius: 8,
+    backgroundColor: "white",
+    boxShadow: state.isFocused ? "0 0 0 1px #007c78" : "none",
+    "&:hover": { borderColor: "#007c78" },
+  }),
+  valueContainer: (base) => ({ ...base, padding: "0 10px" }),
+  indicatorsContainer: (base) => ({ ...base, height: 38 }),
+  option: (base, state) => ({
+    ...base,
+    backgroundColor: state.isFocused ? "#edf7f6" : "white",
+    color: state.isFocused ? "#007c78" : "#213343",
+    cursor: "pointer",
+  }),
+  menu: (base) => ({ ...base, zIndex: 50 }),
+  menuPortal: (base) => ({ ...base, zIndex: 9999 }),
+};
 
 export function TasksPage() {
   const { user } = useAuth();
@@ -215,8 +233,8 @@ export function TasksPage() {
             </button>
           </div>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#d5dee7] bg-[#fbfcfd] p-1.5">
-          <label className="flex h-10 min-w-[260px] flex-[2] items-center gap-3 rounded-lg border border-[#bdc8d3] bg-white px-3 text-[#7187a3] shadow-sm">
+        <div className="mt-2 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto rounded-xl border border-[#d5dee7] bg-[#fbfcfd] p-1.5">
+          <label className="flex h-10 min-w-[220px] flex-1 items-center gap-3 rounded-lg border border-[#bdc8d3] bg-white px-3 text-[#7187a3] shadow-sm">
             <Search className="h-4 w-4" />
             <input
               className="min-w-0 flex-1 outline-none"
@@ -225,62 +243,92 @@ export function TasksPage() {
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-auto min-w-[145px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All status</SelectItem>
-              {columns.map((column) => (
-                <SelectItem key={column.status} value={column.status}>
-                  {column.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-            <SelectTrigger className="w-auto min-w-[145px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All priority</SelectItem>
-              {["LOW", "MEDIUM", "HIGH", "URGENT"].map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={companyFilter} onValueChange={setCompanyFilter}>
-            <SelectTrigger className="w-auto max-w-[190px] min-w-[160px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All companies</SelectItem>
-              {companies.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={assigneeFilter} onValueChange={setAssigneeFilter}>
-            <SelectTrigger className="w-auto max-w-[190px] min-w-[160px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All assignees</SelectItem>
-              {users.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Select<FilterOption, false>
+            className="w-[145px] shrink-0"
+            classNamePrefix="task-filter"
+            isClearable={false}
+            openMenuOnFocus={false}
+            menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+            menuPosition="fixed"
+            styles={filterSelectStyles}
+            placeholder="All status"
+            options={[
+              { value: "all", label: "All status" },
+              ...columns.map((column) => ({ value: column.status, label: column.label })),
+            ]}
+            value={[
+              { value: "all", label: "All status" },
+              ...columns.map((column) => ({ value: column.status, label: column.label })),
+            ].find((option) => option.value === statusFilter) ?? null}
+            onChange={(selected) => setStatusFilter(selected?.value ?? "all")}
+          />
+          <Select<FilterOption, false>
+            className="w-[145px] shrink-0"
+            classNamePrefix="task-filter"
+            isClearable={false}
+            openMenuOnFocus={false}
+            menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+            menuPosition="fixed"
+            styles={filterSelectStyles}
+            placeholder="All priority"
+            options={[
+              { value: "all", label: "All priority" },
+              ...["LOW", "MEDIUM", "HIGH", "URGENT"].map((value) => ({ value, label: value })),
+            ]}
+            value={[
+              { value: "all", label: "All priority" },
+              ...["LOW", "MEDIUM", "HIGH", "URGENT"].map((value) => ({ value, label: value })),
+            ].find((option) => option.value === priorityFilter) ?? null}
+            onChange={(selected) => setPriorityFilter(selected?.value ?? "all")}
+          />
+          <Select<FilterOption, false>
+            className="w-[190px] shrink-0"
+            classNamePrefix="task-filter"
+            isClearable={false}
+            openMenuOnFocus={false}
+            menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+            menuPosition="fixed"
+            styles={filterSelectStyles}
+            placeholder="All companies"
+            options={[
+              { value: "all", label: "All companies" },
+              ...companies.map((item) => ({ value: item.id, label: item.name })),
+            ]}
+            value={[
+              { value: "all", label: "All companies" },
+              ...companies.map((item) => ({ value: item.id, label: item.name })),
+            ].find((option) => option.value === companyFilter) ?? null}
+            onChange={(selected) => setCompanyFilter(selected?.value ?? "all")}
+          />
+          <Select<FilterOption, false>
+            className="w-[190px] shrink-0"
+            classNamePrefix="task-filter"
+            isClearable={false}
+            openMenuOnFocus={false}
+            menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+            menuPosition="fixed"
+            styles={filterSelectStyles}
+            placeholder="All assignees"
+            options={[
+              { value: "all", label: "All assignees" },
+              ...users.map((item) => ({ value: item.id, label: item.name })),
+            ]}
+            value={[
+              { value: "all", label: "All assignees" },
+              ...users.map((item) => ({ value: item.id, label: item.name })),
+            ].find((option) => option.value === assigneeFilter) ?? null}
+            onChange={(selected) => setAssigneeFilter(selected?.value ?? "all")}
+          />
           <button
-            className="grid h-10 w-10 place-items-center rounded-lg border border-[#bdc8d3] bg-white shadow-sm"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-[#bdc8d3] bg-white shadow-sm"
             type="button"
-            onClick={() => { setQuery(""); setStatusFilter("all"); setPriorityFilter("all"); setCompanyFilter("all"); setAssigneeFilter("all"); }}
+            onClick={() => {
+              setQuery("");
+              setStatusFilter("all");
+              setPriorityFilter("all");
+              setCompanyFilter("all");
+              setAssigneeFilter("all");
+            }}
             aria-label="Reset filters"
             title="Reset filters"
           >

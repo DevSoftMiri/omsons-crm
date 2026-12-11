@@ -122,13 +122,12 @@ export class ReportsService {
   async report(query: ReportQuery, user: AccessUser) {
     const ownerIds = this.scope(user, query.ownerId);
     const date = this.dateFilter(query);
-    const text = this.textFilter(query, ["name", "title", "subject"]);
     const company = query.companyId ? { companyId: query.companyId } : {};
     const db = this.prisma as any;
     const owner = { in: ownerIds };
     const [deals, leads, companies, contacts, tasks, meetings, activities] = await Promise.all([
-      db.deal.findMany({ where: { ownerId: owner, ...company, ...date, ...text }, orderBy: { createdAt: "desc" }, take: 5000, include: { owner: { select: { id: true, name: true, email: true, designation: true } }, company: true, contact: true, pipelineRecord: true, stageRecord: true } }),
-      db.lead.findMany({ where: { ownerId: owner, ...company, ...date, ...text }, orderBy: { createdAt: "desc" }, take: 5000, select: { id: true, title: true, status: true, priority: true, value: true, createdAt: true, owner: { select: { name: true } }, company: { select: { name: true } } } }),
+      db.deal.findMany({ where: { ownerId: owner, ...company, ...date, ...this.textFilter(query, ["name"]) }, orderBy: { createdAt: "desc" }, take: 5000, include: { owner: { select: { id: true, name: true, email: true, designation: true } }, company: true, contact: true, pipelineRecord: true, stageRecord: true } }),
+      db.lead.findMany({ where: { ownerId: owner, ...company, ...date, ...this.textFilter(query, ["title"]) }, orderBy: { createdAt: "desc" }, take: 5000, select: { id: true, title: true, status: true, priority: true, value: true, createdAt: true, owner: { select: { name: true } }, company: { select: { name: true } } } }),
       db.company.findMany({ where: { ownerId: owner, ...(query.companyId ? { id: query.companyId } : {}), isArchived: false, ...date, ...this.textFilter(query, ["name"]) }, orderBy: { createdAt: "desc" }, take: 5000, include: { owner: { select: { id: true, name: true, email: true, designation: true } } } }),
       db.contact.findMany({ where: { ownerId: owner, ...company, ...date, ...this.textFilter(query, ["firstName", "lastName", "email"]) }, orderBy: { createdAt: "desc" }, take: 5000, include: { owner: { select: { name: true, designation: true } }, company: { select: { name: true } } } }),
       db.task.findMany({ where: { assigneeId: owner, ...company, ...date, ...this.textFilter(query, ["title"]) }, orderBy: { createdAt: "desc" }, take: 5000, include: { assignee: { select: { name: true, designation: true } }, company: { select: { name: true } }, contact: { select: { firstName: true, lastName: true, email: true, phone: true, mobile: true } } } }),

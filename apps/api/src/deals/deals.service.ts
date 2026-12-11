@@ -20,11 +20,19 @@ export class DealsService {
   >();
   private readonly inFlight = new Map<string, Promise<unknown>>();
   private readonly cacheTtlMs = 10_000;
+  private cacheRevision = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
   list(query: Record<string, string>, user: AccessUser) {
+    if (query.scope !== undefined && query.scope !== 'all' && query.scope !== 'mine') throw new BadRequestException('Invalid deal scope');
+    const revision = this.cacheRevision;
     const cacheKey = JSON.stringify({
+      userId: user.sub,
+      roles: [...(user.roles ?? [])].sort(),
+      permissionScope: [...visibleOwnerIds(user)].sort(),
+      scope: query.scope ?? 'all',
+      revision,
       pipeline: query.pipeline ?? '',
       companyId: query.companyId ?? '',
       stage: query.stage ?? '',
@@ -40,13 +48,13 @@ export class DealsService {
     if (existing) return existing;
     const request = this.queryDeals(query, user)
       .then((value) => {
-        this.cache.set(cacheKey, {
+        if (this.cacheRevision === revision) this.cache.set(cacheKey, {
           expiresAt: Date.now() + this.cacheTtlMs,
           value,
         });
         return value;
       })
-      .finally(() => this.inFlight.delete(cacheKey));
+      .finally(() => { if (this.inFlight.get(cacheKey) === request) this.inFlight.delete(cacheKey); });
     this.inFlight.set(cacheKey, request);
     return request;
   }
@@ -107,7 +115,9 @@ export class DealsService {
       companyId: query.companyId || undefined,
       stage: query.stage || undefined,
       AND: [
-        query.ownerId
+        query.scope === 'mine'
+          ? { ownerId: query.ownerId && query.ownerId !== user.sub ? { in: [] } : user.sub }
+          : query.ownerId
           ? { ownerId: { in: visibleIds } }
           : {
               OR: [
@@ -216,7 +226,7 @@ export class DealsService {
 
     return deals.map((deal) => ({
       ...deal,
-      owner: deal.company?.owner ?? deal.owner,
+      owner: deal.owner ?? deal.company?.owner,
       tasks: tasks.filter(
         (task) =>
           (deal.contactId && task.contactId === deal.contactId) ||
@@ -228,7 +238,9 @@ export class DealsService {
   }
 
   private invalidateCache() {
+    this.cacheRevision += 1;
     this.cache.clear();
+    this.inFlight.clear();
   }
 
   async create(body: Record<string, unknown>, user: AccessUser) {

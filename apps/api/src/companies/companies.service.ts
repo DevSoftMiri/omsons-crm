@@ -31,7 +31,7 @@ export class CompaniesService {
       const children = Array.isArray(node.children) ? node.children.map((child: any) => this.filterWhere(child)).filter((child: any) => Object.keys(child).length) : [];
       return children.length ? { [node.logic === "OR" ? "OR" : "AND"]: children } : {};
     }
-    const association = String(node.association ?? ""); const field = String(node.field ?? ""); const operator = String(node.operator ?? "is");
+    const association = node.association === "Account" ? "Company" : String(node.association ?? ""); const field = String(node.field ?? ""); const operator = String(node.operator ?? "is");
     if (!this.filterAssociations.has(association) || !this.filterFields[association]?.has(field)) throw new BadRequestException(`Unsupported filter: ${association}.${field}`);
     const rawValue = node.value;
     const dateFields = new Set(["createdAt", "updatedAt", "lastContactedAt", "nextFollowUpAt", "closeDate", "expectedCloseAt", "dueAt", "doneAt"]);
@@ -66,6 +66,7 @@ export class CompaniesService {
   private include = { owner: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } }, parentCompany: { select: { id: true, name: true } }, contacts: { take: 50, orderBy: { createdAt: "desc" as const }, select: { id: true, firstName: true, lastName: true, email: true, phone: true, title: true, department: true, roleInPurchase: true, lifecycleStage: true, leadStatus: true, owner: { select: { id: true, name: true } }, company: { select: { id: true, name: true } } } }, deals: { take: 50, select: { id: true, name: true, amount: true, stage: true, pipeline: true, priority: true, closeDate: true, contactId: true, company: { select: { id: true, name: true } }, contact: { select: { id: true, firstName: true, lastName: true } } }, orderBy: { createdAt: "desc" as const } }, subCompanies: { where: { isArchived: false }, select: { id: true, name: true, regions: true, parentCompanyId: true }, orderBy: { name: "asc" as const } } };
 
   async list(query: Record<string, string | undefined>, user: AccessUser) {
+    if (query.scope !== undefined && query.scope !== "all" && query.scope !== "mine") throw new BadRequestException("Invalid account scope");
     const page = Math.max(1, Number(query.page) || 1); const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
     const search = query.search?.trim(); const archived = query.archived === "true";
     const allowedSorts = ["name", "createdAt", "updatedAt", "industry", "city", "state", "country", "customerType", "companySize", "annualRevenue", "customerSince"];
@@ -74,9 +75,16 @@ export class CompaniesService {
     let advancedWhere = {};
     if (query.filters) { try { advancedWhere = this.filterWhere(JSON.parse(query.filters)); } catch (error) { if (error instanceof BadRequestException) throw error; throw new BadRequestException("Invalid filters JSON"); } }
     const ownerIds = visibleOwnerIds(user);
-    const ownership = ownerIds ? { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] } : {};
+    const ownership = query.scope === "mine" ? { ownerId: user.sub } : { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] };
     const searchWhere = search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { website: { contains: search, mode: "insensitive" as const } }, { city: { contains: search, mode: "insensitive" as const } }, { state: { contains: search, mode: "insensitive" as const } }] } : {};
-    const where = { isArchived: archived, ...(Object.keys(ownership).length && Object.keys(searchWhere).length ? { AND: [ownership, searchWhere] } : ownership), ...(query.industry ? { industry: query.industry } : {}), ...(query.country ? { country: query.country } : {}), ...(query.parentCompanyId ? { parentCompanyId: query.parentCompanyId } : {}), ...(query.region ? { regions: { has: query.region } } : {}), ...(Object.keys(ownership).length || Object.keys(searchWhere).length ? {} : searchWhere), ...advancedWhere };
+    const where = { AND: [
+      { isArchived: archived }, ownership, searchWhere,
+      ...(query.industry ? [{ industry: query.industry }] : []),
+      ...(query.country ? [{ country: query.country }] : []),
+      ...(query.parentCompanyId ? [{ parentCompanyId: query.parentCompanyId }] : []),
+      ...(query.region ? [{ regions: { has: query.region } }] : []),
+      advancedWhere,
+    ] };
     const [data, total] = await this.prisma.$transaction([this.prisma.company.findMany({
       where,
       select: {

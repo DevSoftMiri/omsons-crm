@@ -1,5 +1,7 @@
 "use client";
 
+import { useAccountBoard } from "./use-account-board";
+import { useAuth } from "@/features/auth/auth-provider";
 import { AppShell } from "@/components/layout/app-shell";
 import {
   ChevronDown,
@@ -12,7 +14,6 @@ import {
   CopyPlus,
   Download,
   EllipsisVertical,
-  ExternalLink,
   Filter,
   GitFork,
   Grid2X2,
@@ -27,7 +28,7 @@ import {
   Upload,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SortMenu, type SortDirection } from "@/components/ui/sort-menu";
 import { sortRecords } from "@/components/ui/sort-records";
 import { CompanyForm } from "./company-form";
@@ -35,7 +36,7 @@ import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
 import { ListLoadingSkeleton } from "@/components/ui/loading-skeleton";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-type Company = { id: string; name: string; phone?: string | null; createdAt?: string; updatedAt?: string; ownerName?: string | null; owner?: { id?: string; name: string } | null; contacts?: { leadStatus?: string | null }[]; industry?: string | null; city?: string | null; state?: string | null; country: string; regions: string[]; isArchived: boolean; parentCompanyId?: string | null; customerType?: string | null; companySize?: string | null; annualRevenue?: number | null; customerSince?: string | null; lifecycleStage?: string | null };
+type Company = { id: string; ownerId?: string | null; name: string; phone?: string | null; createdAt?: string; updatedAt?: string; ownerName?: string | null; owner?: { id?: string; name: string } | null; contacts?: { leadStatus?: string | null }[]; industry?: string | null; city?: string | null; state?: string | null; country: string; regions: string[]; isArchived: boolean; parentCompanyId?: string | null; customerType?: string | null; companySize?: string | null; annualRevenue?: number | null; customerSince?: string | null; lifecycleStage?: string | null };
 const companyOwnerLabel = (company: Company) => company.ownerName || company.owner?.name || "No owner";
 const companySortOptions = [{ value: "name", label: "Account name" }, { value: "owner", label: "Account owner" }, { value: "createdAt", label: "Create date" }, { value: "updatedAt", label: "Last activity date" }, { value: "lastContactedAt", label: "Last contacted date" }, { value: "nextFollowUpAt", label: "Next follow-up date" }, { value: "contacts", label: "Number of contacts" }, { value: "deals", label: "Number of open leads" }, { value: "annualRevenue", label: "Annual revenue" }, { value: "industry", label: "Industry" }, { value: "regions", label: "Region" }, { value: "city", label: "City / State" }, { value: "country", label: "Country" }, { value: "customerType", label: "Customer type" }, { value: "companySize", label: "Account size" }, { value: "leadStatus", label: "Lead status" }, { value: "lifecycleStage", label: "Lifecycle stage" }];
 type CompanyResponse = { data: Company[]; page: number; limit: number; total: number; totalPages: number };
@@ -78,9 +79,9 @@ function dateRangeBounds(range: DateRangeKey, now = new Date()): [number, number
   const date = new Date(start); if (period === "week") date.setDate(date.getDate() - date.getDay()); if (period === "month") date.setDate(1); if (period === "quarter") date.setMonth(Math.floor(date.getMonth() / 3) * 3, 1); if (period === "year") date.setMonth(0, 1); const finish = new Date(date); if (period === "week") finish.setDate(finish.getDate() + 7); if (period === "month") finish.setMonth(finish.getMonth() + 1); if (period === "quarter") finish.setMonth(finish.getMonth() + 3); if (period === "year") finish.setFullYear(finish.getFullYear() + 1); return [date.getTime(), range.includes("so-far") ? end(start) : finish.getTime()];
 }
 
-type BoardColumn = "Subscriber" | "Lead" | "Marketing Qualified Lead" | "Sales Qualified Lead" | "Opportunity" | "Customer" | "Evangelist" | "Other";
+type BoardColumn = string;
 const BOARD_COLUMNS: BoardColumn[] = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"];
-type CompanyCard = { id: string; name: string; owner: string; industry: string; city: string; lifecycleStage: BoardColumn; isSubCompany: boolean; parentName?: string };
+type CompanyCard = { id: string; ownerId?: string | null; name: string; owner: string; industry: string; city: string; lifecycleStage: BoardColumn; isSubCompany: boolean; parentName?: string };
 type BoardState = Record<BoardColumn, CompanyCard[]>;
 
 const initialBoard = Object.fromEntries(BOARD_COLUMNS.map((column) => [column, []])) as unknown as BoardState;
@@ -103,17 +104,46 @@ function uniqueCompaniesById(companies: Company[]) {
 }
 
 function uniqueBoardCards(board: BoardState): BoardState {
-  const seen = new Set<string>();
-  return Object.fromEntries(BOARD_COLUMNS.map((column) => [column, board[column].filter((card) => {
+  return Object.fromEntries(Object.keys(board).map((column) => { const seen = new Set<string>(); return [column, board[column].filter((card) => {
     if (seen.has(card.id)) return false;
     seen.add(card.id);
     return true;
-  })])) as unknown as BoardState;
+  })]; })) as unknown as BoardState;
 }
 
 export function CompaniesListPage() {
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [accountScope, setAccountScope] = useState<"all" | "mine">("all");
+  const activeAccountScope = useRef(accountScope);
+  activeAccountScope.current = accountScope;
+  const loadSequence = useRef(0);
+  const [loadedScope, setLoadedScope] = useState<string>("");
+  const activeUserRef = useRef(userId);
+  activeUserRef.current = userId;
+  useEffect(() => {
+    setCompanies([]);
+    setBoard(initialBoard);
+    setShowViewMenu(false);
+    setNewColumnName("");
+    setBoardError(""); setBoardNotice("");
+  }, [userId]);
   const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [showViewMenu, setShowViewMenu] = useState(false);
+  const columnMenuRef = useRef<HTMLFormElement>(null);
+  const columnTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [columnError, setColumnError] = useState("");
+  useEffect(() => {
+    if (!showViewMenu) return;
+    const close = () => { setShowViewMenu(false); columnTriggerRef.current?.focus(); };
+    const pointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !columnMenuRef.current?.contains(event.target) && !columnTriggerRef.current?.contains(event.target)) setShowViewMenu(false);
+    };
+    const keyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("pointerdown", pointerDown);
+    document.addEventListener("keydown", keyDown);
+    return () => { document.removeEventListener("pointerdown", pointerDown); document.removeEventListener("keydown", keyDown); };
+  }, [showViewMenu]);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [showSortBuilder, setShowSortBuilder] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement>(null);
@@ -126,7 +156,11 @@ export function CompaniesListPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [boardError, setBoardError] = useState("");
+  const [boardNotice, setBoardNotice] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const accountBoard = useAccountBoard<Company>(userId, showArchived, accountScope);
+  const [savingColumn, setSavingColumn] = useState(false);
   const [activityFilterOpen, setActivityFilterOpen] = useState(false);
   const [activityRange, setActivityRange] = useState<DateRangeKey>("");
   const [activityOperator, setActivityOperator] = useState<DateOperator>("any-of");
@@ -151,17 +185,31 @@ export function CompaniesListPage() {
     document.addEventListener("mousedown", closeMenus);
     return () => document.removeEventListener("mousedown", closeMenus);
   }, []);
-  const loadCompanies = async (signal?: AbortSignal) => {
+  const loadCompanies = useCallback(async (signal?: AbortSignal) => {
+    if (!userId) return;
+    const sequence = ++loadSequence.current;
     setLoading(true); setError("");
-    try { const params = new URLSearchParams({ search, archived: String(showArchived), page: "1", limit: "25" }); if (filterGroup.children.length) params.set("filters", JSON.stringify(filterGroup)); const response = await fetch(`${API_URL}/companies?${params.toString()}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store", signal }); if (!response.ok) throw new Error(); const payload = await response.json() as CompanyResponse | Company[]; const records = Array.isArray(payload) ? payload : payload.data ?? []; const uniqueCompanies = uniqueCompaniesById(records); setCompanies(uniqueCompanies); const next = { ...initialBoard }; uniqueCompanies.forEach((company) => { const stage = BOARD_COLUMNS.includes(company.lifecycleStage as BoardColumn) ? company.lifecycleStage as BoardColumn : "Subscriber"; next[stage].push({ id: company.id, name: company.name, owner: companyOwnerLabel(company), industry: company.industry || "No industry", city: company.city || "No city", lifecycleStage: stage, isSubCompany: Boolean(company.parentCompanyId), parentName: company.parentCompanyId ? uniqueCompanies.find((parent) => parent.id === company.parentCompanyId)?.name : undefined }); }); setBoard(next); }
-    catch (caught) { if (caught instanceof DOMException && caught.name === "AbortError") return; setError("Unable to load accounts. Make sure the backend and database are running."); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { const controller = new AbortController(); const timer = window.setTimeout(() => void loadCompanies(controller.signal), 250); return () => { window.clearTimeout(timer); controller.abort(); }; }, [search, showArchived, filterGroup]);
+    try { const params = new URLSearchParams({ search, scope: accountScope, archived: String(showArchived), page: "1", limit: "25" }); if (filterGroup.children.length) params.set("filters", JSON.stringify(filterGroup)); const response = await fetch(`${API_URL}/companies?${params.toString()}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store", signal }); if (!response.ok) throw new Error(); const payload = await response.json() as CompanyResponse | Company[]; const records = Array.isArray(payload) ? payload : payload.data ?? []; const uniqueCompanies = uniqueCompaniesById(records); if (signal?.aborted || activeUserRef.current !== userId || activeAccountScope.current !== accountScope || loadSequence.current !== sequence) return; setCompanies(uniqueCompanies); setLoadedScope(`${userId}:${accountScope}`); }
+    catch { if (signal?.aborted || activeUserRef.current !== userId || activeAccountScope.current !== accountScope || loadSequence.current !== sequence) return; setLoadedScope(`${userId}:${accountScope}`); setError("Unable to load accounts. Make sure the backend and database are running."); }
+    finally { if (loadSequence.current === sequence && activeUserRef.current === userId && activeAccountScope.current === accountScope) setLoading(false); }
+  }, [userId, search, accountScope, showArchived, filterGroup]);
+  useEffect(() => { const controller = new AbortController(); const timer = window.setTimeout(() => void loadCompanies(controller.signal), 250); return () => { window.clearTimeout(timer); controller.abort(); }; }, [loadCompanies]);
+  useEffect(() => {
+    const next = Object.fromEntries([...BOARD_COLUMNS, ...accountBoard.columns.map((column) => column.id)].map((column) => [column, [] as CompanyCard[]])) as BoardState;
+    const toCard = (company: Company, stage: string): CompanyCard => ({ id: company.id, ownerId: company.ownerId, name: company.name, owner: companyOwnerLabel(company), industry: company.industry || "No industry", city: company.city || "No city", lifecycleStage: stage, isSubCompany: Boolean(company.parentCompanyId), parentName: companies.find((parent) => parent.id === company.parentCompanyId)?.name });
+    const placed = new Set(accountBoard.columns.flatMap((column) => column.placements.map(({ company }) => company.id)));
+    companies.filter((company) => !placed.has(company.id)).forEach((company) => {
+      const stage = BOARD_COLUMNS.includes(company.lifecycleStage ?? "") ? company.lifecycleStage! : "Subscriber";
+      next[stage].push(toCard(company, stage));
+    });
+    accountBoard.columns.forEach((column) => { next[column.id] = column.placements.filter(({ company }) => !search.trim() || [company.name, companyOwnerLabel(company), company.industry, company.city].join(" ").toLowerCase().includes(search.trim().toLowerCase())).map(({ company }) => toCard(company, column.id)); });
+    setBoard(next);
+  }, [companies, accountBoard.columns, search]);
   const presetBounds = activityOperator === "any-of" ? dateRangeBounds(activityRange) : null;
   const explicitBounds = activityOperator === "between" && activityStart && activityEnd ? [new Date(`${activityStart}T00:00:00`).getTime(), new Date(`${activityEnd}T23:59:59.999`).getTime()] as [number, number] : null;
   const createBounds = dateRangeBounds(createRange);
   const visibleCompanies = sortRecords(companies.filter((company) => {
+    if (accountScope === "mine" && company.ownerId !== userId) return false;
     if (ownerFilter && company.owner?.id !== ownerFilter && company.ownerName !== ownerFilter) return false;
     if (leadStatusFilter && !company.contacts?.some((contact) => contact.leadStatus === leadStatusFilter)) return false;
     if (createBounds) { const created = company.createdAt ? new Date(company.createdAt).getTime() : NaN; if (!Number.isFinite(created) || created < createBounds[0] || created >= createBounds[1]) return false; }
@@ -172,33 +220,39 @@ export function CompaniesListPage() {
     return !bounds || (Number.isFinite(timestamp) && timestamp >= bounds[0] && timestamp <= bounds[1]);
   }), sortBy, sortDirection, (company, key) => key === "Account name" || key === "name" ? company.name : key === "Account owner" || key === "owner" ? companyOwnerLabel(company) : key === "Number of Associated Contacts" || key === "contacts" ? company.contacts?.length : key === "Region" || key === "regions" ? company.regions.join(", ") : key === "City" || key === "city" ? `${company.city ?? ""} ${company.state ?? ""}` : key === "Lead Status" || key === "leadStatus" ? company.contacts?.[0]?.leadStatus : key === "Lifecycle Stage" || key === "lifecycleStage" ? company.lifecycleStage || "Subscriber" : key === "Create Date" ? company.createdAt : key === "Last Modified Date" || key === "Last Activity Date" ? company.updatedAt : key === "Phone Number" ? company.phone : company[key as keyof Company]);
 
-  const moveCard = async (cardId: string, targetColumn: BoardColumn) => {
-    const previous = board;
-    setBoard((current) => {
-      let movingCard: CompanyCard | undefined;
-      const next = Object.fromEntries(
-        Object.entries(current).map(([column, cards]) => [
-          column,
-          cards.filter((card) => {
-            if (card.id === cardId) {
-              movingCard = card;
-              return false;
-            }
-            return true;
-          })
-        ])
-      ) as BoardState;
-      if (movingCard && !next[targetColumn].some((card) => card.id === cardId)) next[targetColumn] = [...next[targetColumn], { ...movingCard, lifecycleStage: targetColumn }];
-      return next;
-    });
-    try { const response = await fetch(`${API_URL}/companies/${cardId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lifecycleStage: targetColumn }) }); if (!response.ok) throw new Error(); await loadCompanies(); } catch { setBoard(previous); setError("Unable to save the company lifecycle stage."); }
+  const moveCard = async (cardId: string, targetColumn: BoardColumn, sourceColumn?: string) => {
+    if (!userId || activeUserRef.current !== userId) return;
+    setBoardError(""); setBoardNotice("");
+    const source = accountBoard.columns.find((column) => column.id === sourceColumn);
+    const target = accountBoard.columns.find((column) => column.id === targetColumn);
+    try {
+      if (source || target) { await accountBoard.move(cardId, target?.id, source?.id); if (source && !target) setBoardNotice("Account removed from the custom column. Its shared lifecycle stage is unchanged."); }
+      else {
+        const response = await fetch(`${API_URL}/companies/${cardId}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ lifecycleStage: targetColumn }) });
+        if (!response.ok) throw new Error("Unable to save the account stage");
+      }
+      await loadCompanies();
+    } catch (caught) { setBoardError(caught instanceof Error ? caught.message : "Unable to move account"); }
   };
-
-  const addBoardColumn = () => { setNewColumnName(""); setShowViewMenu(false); };
+  const addBoardColumn = async () => {
+    const name = newColumnName.trim();
+    if (!name || !userId || savingColumn) return;
+    setSavingColumn(true);
+    try {
+      await accountBoard.create(name);
+      if (activeUserRef.current !== userId) return;
+      setViewMode("board"); setNewColumnName(""); setColumnError(""); setShowViewMenu(false); columnTriggerRef.current?.focus();
+    } catch (caught) { setColumnError(caught instanceof Error ? caught.message : "Unable to add column"); }
+    finally { setSavingColumn(false); }
+  };
+  const renameColumn = async (id: string, name: string) => {
+    await accountBoard.rename(id, name);
+  };
   const reorderColumns = (from: string, to: string) => setBoard((current) => { const entries = Object.entries(current); const fromIndex = entries.findIndex(([key]) => key === from); const toIndex = entries.findIndex(([key]) => key === to); if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return current; const [entry] = entries.splice(fromIndex, 1); entries.splice(toIndex, 0, entry); return Object.fromEntries(entries) as BoardState; });
   const saveView = () => setSavedView({ viewMode, sortBy, sortDirection });
   const resetView = () => { setViewMode(savedView.viewMode); setSortBy(savedView.sortBy); setSortDirection(savedView.sortDirection); };
   const exportView = () => {
+    if (loading || loadedScope !== `${userId}:${accountScope}`) return;
     const header = ["Account name", "Account owner", "Lifecycle stage", "Create date", "Phone number", "Last activity date"];
     // Prefix values that Excel commonly auto-formats with an apostrophe so dates
     // stay visible and phone numbers do not become scientific notation.
@@ -208,14 +262,7 @@ export function CompaniesListPage() {
     const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); link.download = "companies.csv"; link.click(); URL.revokeObjectURL(link.href);
   };
 
-  const reorderCard = (cardId: string, targetColumn: BoardColumn, targetIndex: number) => {
-    setBoard((current) => {
-      let movingCard: CompanyCard | undefined;
-      const next = Object.fromEntries(Object.entries(current).map(([column, cards]) => [column, cards.filter((card) => { if (card.id === cardId) movingCard = card; return card.id !== cardId; })])) as BoardState;
-      if (movingCard) next[targetColumn].splice(Math.max(0, Math.min(targetIndex, next[targetColumn].length)), 0, movingCard);
-      return next;
-    });
-  };
+  const reorderCard = (cardId: string, targetColumn: BoardColumn, _targetIndex: number, sourceColumn?: string) => { void moveCard(cardId, targetColumn, sourceColumn); };
 
   return (
     <AppShell>
@@ -238,37 +285,27 @@ export function CompaniesListPage() {
 
         <div className="relative border-b border-[#dbe4ed]">
           <div className="flex items-center gap-1 overflow-x-auto">
-            <button className={`px-4 py-2.5 text-sm font-medium ${viewMode === "table" ? "border-b-2 border-[#ff5c35] bg-[#fff1eb] text-[#ff5c35]" : "text-[#516f90]"}`} onClick={() => setViewMode("table")} type="button">
+            <button className={`px-4 py-2.5 text-sm font-medium ${accountScope === "all" ? "border-b-2 border-[#ff5c35] bg-[#fff1eb] text-[#ff5c35]" : "text-[#516f90]"}`} aria-pressed={accountScope === "all"} onClick={() => setAccountScope("all")} type="button">
               <span className="inline-flex items-center gap-2">
                 <Table2 className="h-4 w-4" />
               All accounts
               </span>
             </button>
-            <button className="px-3 py-2.5 text-sm font-medium text-[#516f90]" type="button">
+            <button className={`px-4 py-2.5 text-sm font-medium ${accountScope === "mine" ? "border-b-2 border-[#ff5c35] bg-[#fff1eb] text-[#ff5c35]" : "text-[#516f90]"}`} aria-pressed={accountScope === "mine"} onClick={() => setAccountScope("mine")} type="button">
               <span className="inline-flex items-center gap-2">
                 <Table2 className="h-4 w-4" />
               My accounts
               </span>
             </button>
-            <button className="p-3 text-[#213343]" aria-label="Add column" onClick={() => setShowViewMenu((open) => !open)} type="button">
+            <button className="p-3 text-[#213343]" aria-label="Add column" onClick={(event) => { columnTriggerRef.current = event.currentTarget; setColumnError(""); setShowViewMenu((open) => !open); }} type="button">
               <Plus className="h-5 w-5" />
             </button>
           </div>
           {showViewMenu ? (
-            <div className="absolute left-3 top-[54px] z-20 w-[430px] max-w-[calc(100vw-40px)] rounded-2xl border border-[#d0d7de] bg-white p-5 shadow-xl">
-              <h3 className="mb-4 font-bold text-[#213343]">Create new view</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <CreateViewButton icon={Table2} label="Table" onClick={() => { setViewMode("table"); setShowViewMenu(false); }} />
-                <CreateViewButton icon={GripVertical} label="Board" onClick={() => { setViewMode("board"); setShowViewMenu(false); }} />
-              </div>
-              <div className="mt-4 flex gap-2"><input className="min-w-0 flex-1 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm outline-none focus:border-[#ff5c35]" placeholder="Column name" value={newColumnName} onChange={(event) => setNewColumnName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") addBoardColumn(); }} /><button className="rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={!newColumnName.trim()} onClick={addBoardColumn}>Add column</button></div>
-              <div className="mt-6 border-t border-[#d0d7de] pt-4">
-                <div className="flex items-center justify-between text-sm font-bold">
-                  <button className="inline-flex items-center gap-2" type="button"><ChevronRight className="h-4 w-4" />Add existing view</button>
-                  <button className="inline-flex items-center gap-2 text-[#007a8a]" type="button">All views<ExternalLink className="h-4 w-4" /></button>
-                </div>
-              </div>
-            </div>
+            <form ref={columnMenuRef} aria-label="Add account column" className="absolute left-3 top-[54px] z-20 w-[430px] max-w-[calc(100vw-40px)] rounded-2xl border border-[#d0d7de] bg-white p-5 shadow-xl" onSubmit={(event) => { event.preventDefault(); void addBoardColumn(); }}>
+              <div className="flex gap-2"><input autoFocus aria-label="Column name" aria-invalid={Boolean(columnError)} aria-describedby={columnError ? "account-column-error" : undefined} maxLength={100} className="min-w-0 flex-1 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm outline-none focus:border-[#ff5c35]" placeholder="Column name" value={newColumnName} onChange={(event) => { setNewColumnName(event.target.value); setColumnError(""); }} /><button className="rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" type="submit" disabled={!newColumnName.trim() || savingColumn || !accountBoard.ready}>{savingColumn ? "Adding..." : "Add column"}</button></div>
+              {columnError ? <p id="account-column-error" role="alert" className="mt-2 text-sm text-red-700">{columnError}</p> : null}
+            </form>
           ) : null}
         </div>
         </> : null}
@@ -285,7 +322,7 @@ export function CompaniesListPage() {
             <span className="h-8 w-px bg-[#dbe4ed]" />
             <CircleButton active={viewMode === "table"} icon={Table2} label="Table view" onClick={() => setViewMode("table")} />
             <CircleButton active={viewMode === "board"} icon={Columns3} label="Board view" onClick={() => setViewMode("board")} />
-            <CircleButton icon={Plus} label="Add column" onClick={() => setShowViewMenu(true)} />
+            <button className="grid h-10 w-10 place-items-center rounded-full border border-[#dbe4ed] text-[#213343]" aria-label="Add column" type="button" onClick={(event) => { columnTriggerRef.current = event.currentTarget; setColumnError(""); setShowViewMenu((open) => !open); if (headerCollapsed) setHeaderCollapsed(false); }}><Plus className="h-4 w-4" /></button>
             <CircleButton icon={Columns3} label="Edit columns" />
             <button className="inline-flex h-10 items-center gap-2 px-3 text-sm font-bold text-[#213343]" type="button" onClick={() => { setFiltersVisible(true); setFiltersOpen(true); }}><Filter className="h-4 w-4" />Advanced filters</button>
           </div>
@@ -300,9 +337,12 @@ export function CompaniesListPage() {
 
         {filtersVisible && filterGroup.children.length ? <div className="flex flex-wrap items-center gap-2 border-b border-[#dbe4ed] pb-3 text-sm font-semibold text-[#213343]">{filterGroup.children.map((child, index) => child.type === "group" ? null : <button className="rounded-full border border-[#ffb8a5] bg-[#fff1eb] px-3 py-1.5 text-[#c24126]" key={child.id} type="button" onClick={() => setFilterGroup((current) => ({ ...current, children: current.children.filter((_, childIndex) => childIndex !== index) }))}>{child.association}: {child.field} ×</button>)}<button className="font-semibold text-[#ff5c35]" type="button" onClick={() => setFilterGroup({ type: "group", logic: "AND", children: [] })}>Clear all</button></div> : null}
 
-        {loading ? <ListLoadingSkeleton /> : error ? <div className="p-10 text-center text-[#b42318]">{error}</div> : viewMode === "table" ? <CompaniesTable companies={visibleCompanies} onEdit={(company) => { setEditingCompany(company); setShowCompanyForm(true); }} onAdd={() => { setNewCompanyStage("Subscriber"); setShowCompanyForm(true); }} onRefresh={loadCompanies} activityFilterOpen={activityFilterOpen} setActivityFilterOpen={setActivityFilterOpen} activityRange={activityRange} setActivityRange={setActivityRange} activityOperator={activityOperator} setActivityOperator={setActivityOperator} activityStart={activityStart} setActivityStart={setActivityStart} activityEnd={activityEnd} setActivityEnd={setActivityEnd} /> : <CompaniesBoard board={board} onMoveCard={moveCard} onReorderCard={reorderCard} onReorderColumns={reorderColumns} onAddCompany={(column) => { setNewCompanyStage(column); setShowCompanyForm(true); }} />}
+        {boardError ? <div role="alert" className="p-4 text-red-700">{boardError}</div> : null}
+        {boardNotice ? <div role="status" className="p-4 text-sm text-[#516f90]">{boardNotice}</div> : null}
+        {accountBoard.error ? <div role="alert" className="p-4 text-red-700">{accountBoard.error}<button type="button" className="ml-3 underline" onClick={() => { void accountBoard.refresh().catch((caught: Error) => setError(caught.message)); }}>Retry</button></div> : null}
+        {loading || loadedScope !== `${userId}:${accountScope}` || !accountBoard.ready ? <ListLoadingSkeleton /> : error ? <div className="p-10 text-center text-[#b42318]">{error}</div> : viewMode === "table" ? <CompaniesTable companies={visibleCompanies} onEdit={(company) => { setEditingCompany(company); setShowCompanyForm(true); }} onAdd={() => { setNewCompanyStage("Subscriber"); setShowCompanyForm(true); }} onRefresh={loadCompanies} activityFilterOpen={activityFilterOpen} setActivityFilterOpen={setActivityFilterOpen} activityRange={activityRange} setActivityRange={setActivityRange} activityOperator={activityOperator} setActivityOperator={setActivityOperator} activityStart={activityStart} setActivityStart={setActivityStart} activityEnd={activityEnd} setActivityEnd={setActivityEnd} /> : <CompaniesBoard columns={accountBoard.columns} onRenameColumn={renameColumn} board={accountScope === "mine" ? Object.fromEntries(Object.entries(board).map(([column, cards]) => [column, cards.filter((card) => card.ownerId === userId)])) : board} onMoveCard={moveCard} onReorderCard={reorderCard} onReorderColumns={reorderColumns} onAddCompany={(column) => { setNewCompanyStage(column); setShowCompanyForm(true); }} />}
       </div>
-        {showCompanyForm ? <CompanyForm modal editCompany={editingCompany ?? undefined} lifecycleStage={newCompanyStage} onClose={() => { setShowCompanyForm(false); setEditingCompany(null); }} onSaved={() => { setShowCompanyForm(false); setEditingCompany(null); void loadCompanies(); }} /> : null}
+        {showCompanyForm ? <CompanyForm modal editCompany={editingCompany ?? undefined} lifecycleStage={BOARD_COLUMNS.includes(newCompanyStage) ? newCompanyStage : "Subscriber"} onClose={() => { setShowCompanyForm(false); setEditingCompany(null); }} onSaved={(savedId) => { if (savedId && !editingCompany && accountBoard.columns.some((column) => column.id === newCompanyStage)) void accountBoard.move(savedId, newCompanyStage).catch((caught: Error) => setBoardError(caught.message)); setShowCompanyForm(false); setEditingCompany(null); void loadCompanies(); }} /> : null}
     </AppShell>
   );
 }
@@ -385,10 +425,6 @@ function FilterButton({ label, onClick }: { label: string; onClick: () => void }
   return <button className="inline-flex items-center gap-1" type="button" onClick={onClick}>{label}<ChevronDown className="h-4 w-4" /></button>;
 }
 
-function CreateViewButton({ icon: Icon, label, onClick }: { icon: typeof Table2; label: string; onClick: () => void }) {
-  return <button className="rounded-md border border-[#d0d7de] p-4 text-center hover:border-[#ff5c35]" onClick={onClick} type="button"><Icon className="mx-auto h-5 w-5" /><span className="mt-2 block text-sm">{label}</span></button>;
-}
-
 function CompaniesTable({ companies, onEdit, onAdd, onRefresh, activityFilterOpen, setActivityFilterOpen, activityRange, setActivityRange, activityOperator, setActivityOperator, activityStart, setActivityStart, activityEnd, setActivityEnd }: { companies: Company[]; onEdit: (company: Company) => void; onAdd: () => void; onRefresh: () => Promise<void>; activityFilterOpen: boolean; setActivityFilterOpen: React.Dispatch<React.SetStateAction<boolean>>; activityRange: DateRangeKey; setActivityRange: (value: DateRangeKey) => void; activityOperator: DateOperator; setActivityOperator: (value: DateOperator) => void; activityStart: string; setActivityStart: (value: string) => void; activityEnd: string; setActivityEnd: (value: string) => void }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(companies.filter((company) => companies.some((child) => child.parentCompanyId === company.id)).map((company) => company.id)));
@@ -437,7 +473,7 @@ function CompaniesTable({ companies, onEdit, onAdd, onRefresh, activityFilterOpe
   );
 }
 
-function CompaniesBoard({ board, onMoveCard, onReorderCard, onReorderColumns, onAddCompany }: { board: BoardState; onMoveCard: (cardId: string, targetColumn: BoardColumn) => void | Promise<void>; onReorderCard: (cardId: string, targetColumn: BoardColumn, targetIndex: number) => void; onReorderColumns: (from: string, to: string) => void; onAddCompany: (column: BoardColumn) => void }) {
+function CompaniesBoard({ columns, onRenameColumn, board, onMoveCard, onReorderCard, onReorderColumns, onAddCompany }: { columns: { id: string; name: string; owner: { name: string } }[]; onRenameColumn: (id: string, name: string) => Promise<void>; board: BoardState; onMoveCard: (cardId: string, targetColumn: BoardColumn, sourceColumn?: string) => void | Promise<void>; onReorderCard: (cardId: string, targetColumn: BoardColumn, targetIndex: number, sourceColumn?: string) => void; onReorderColumns: (from: string, to: string) => void; onAddCompany: (column: BoardColumn) => void }) {
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
   const [hoveredColumn, setHoveredColumn] = useState<BoardColumn | null>(null);
   const uniqueBoard = uniqueBoardCards(board);
@@ -445,12 +481,13 @@ function CompaniesBoard({ board, onMoveCard, onReorderCard, onReorderColumns, on
     <div className="overflow-x-auto border-t border-[#dbe4ed] pb-2">
       <div className="flex min-w-[1280px] gap-3 py-3">
         {(Object.keys(board) as BoardColumn[]).map((column) => (
-          <section className="flex h-[520px] w-[280px] shrink-0 flex-col rounded-2xl bg-[#eeeeee] transition-colors hover:bg-[#e9e9e9]" key={column} onMouseEnter={() => setHoveredColumn(column)} onMouseLeave={() => setHoveredColumn(null)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const columnId = event.dataTransfer.getData("company-column"); const cardId = event.dataTransfer.getData("text/plain"); if (columnId) onReorderColumns(columnId, column); else if (cardId) onMoveCard(cardId, column); }}>
-            <div className="flex items-center gap-2 px-3 pt-3 text-sm font-bold"><button className={`inline-flex cursor-grab items-center rounded-md px-3 py-1 ${columnColors[column] ?? "bg-[#64748b] text-white"}`} draggable onDragStart={(event) => { event.stopPropagation(); event.dataTransfer.setData("company-column", column); setDraggedColumn(column); }} onDragEnd={() => setDraggedColumn(null)} type="button">☷ {column}</button><span>{uniqueBoard[column].length}</span>{draggedColumn === column ? <span className="text-xs text-[#ff5c35]">Move</span> : null}</div>
+          <section className="flex h-[520px] w-[280px] shrink-0 flex-col rounded-2xl bg-[#eeeeee] transition-colors hover:bg-[#e9e9e9]" key={column} onMouseEnter={() => setHoveredColumn(column)} onMouseLeave={() => setHoveredColumn(null)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const columnId = event.dataTransfer.getData("company-column"); const cardId = event.dataTransfer.getData("text/plain"); if (columnId) onReorderColumns(columnId, column); else if (cardId) void onMoveCard(cardId, column, event.dataTransfer.getData("company-source-column")); }}>
+            <div className="flex items-center gap-2 px-3 pt-3 text-sm font-bold"><button className={`inline-flex cursor-grab items-center rounded-md px-3 py-1 ${columnColors[column] ?? "bg-[#64748b] text-white"}`} draggable onDragStart={(event) => { event.stopPropagation(); event.dataTransfer.setData("company-column", column); setDraggedColumn(column); }} onDragEnd={() => setDraggedColumn(null)} type="button">☷ {columns.find((item) => item.id === column)?.name ?? column}</button><span>{uniqueBoard[column].length}</span>{draggedColumn === column ? <span className="text-xs text-[#ff5c35]">Move</span> : null}</div>
+            {columns.find((item) => item.id === column) ? <div className="flex items-center justify-between gap-2 px-3 pt-2 text-xs text-[#516f90]"><span>Created by {columns.find((item) => item.id === column)?.owner.name}</span><RenameColumnButton column={columns.find((item) => item.id === column)!} onRename={onRenameColumn} /></div> : null}
             {hoveredColumn === column ? <button className="mx-3 mt-3 flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#b7c3ce] bg-white px-3 py-3 text-sm font-semibold text-[#516f90] transition hover:border-[#ff5c35] hover:text-[#ff5c35]" type="button" onClick={() => onAddCompany(column)}><Plus className="h-4 w-4" /> Add company</button> : null}
             <div className="mt-3 flex-1 overflow-y-auto px-3 pb-3">
               {uniqueBoard[column].map((card, cardIndex) => (
-                <Link className="block rounded-2xl border border-[#d0d7de] bg-white p-4 shadow-sm transition hover:border-[#ff5c35] hover:shadow-md" draggable href={`/companies/${card.id}`} key={card.id} onDragStart={(event) => event.dataTransfer.setData("text/plain", card.id)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const cardId = event.dataTransfer.getData("text/plain"); if (cardId) onReorderCard(cardId, column, cardIndex); }}>
+                <Link className="block rounded-2xl border border-[#d0d7de] bg-white p-4 shadow-sm transition hover:border-[#ff5c35] hover:shadow-md" draggable href={`/companies/${card.id}`} key={card.id} onDragStart={(event) => { event.dataTransfer.setData("text/plain", card.id); event.dataTransfer.setData("company-source-column", column); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const cardId = event.dataTransfer.getData("text/plain"); if (cardId) onReorderCard(cardId, column, cardIndex, event.dataTransfer.getData("company-source-column")); }}>
                   <div className="flex items-start justify-between gap-2"><h3 className="text-base font-bold text-[#007a8a]">{card.name}</h3><span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${card.isSubCompany ? "bg-[#f2f5f8] text-[#516f90]" : "bg-[#eef6ff] text-[#2563b8]"}`}>{card.isSubCompany ? "Sub-unit" : "Head Office"}</span></div>
                   <p className="mt-3 text-sm font-semibold text-[#213343]">{card.owner}</p>
                   <p className="mt-1 text-sm text-[#516f90]">{card.industry} · {card.city}</p>
@@ -472,4 +509,13 @@ function CircleButton({ icon: Icon, label, onClick, active }: { icon: typeof Plu
 
 function ViewButton({ icon: Icon, active, onClick }: { icon: typeof List; active?: boolean; onClick: () => void }) {
   return <button className={`grid h-10 w-10 place-items-center rounded-full border border-[#9fb3c8] ${active ? "bg-[#f2f5f8]" : "bg-white"}`} onClick={onClick} type="button"><Icon className="h-4 w-4" /></button>;
+}
+
+function RenameColumnButton({ column, onRename }: { column: { id: string; name: string }; onRename: (id: string, name: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(column.name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  if (!editing) return <button type="button" className="underline" aria-label={`Rename ${column.name}`} onClick={() => { setName(column.name); setEditing(true); }}>Rename</button>;
+  return <form onSubmit={(event) => { event.preventDefault(); setSaving(true); void onRename(column.id, name).then(() => setEditing(false)).catch((caught: Error) => setError(caught.message)).finally(() => setSaving(false)); }}><input autoFocus aria-label="New column name" maxLength={100} value={name} onChange={(event) => setName(event.target.value)} className="w-28 rounded border p-1" /><button disabled={saving || !name.trim()} type="submit" className="ml-1 underline">Save</button><button type="button" onClick={() => setEditing(false)} className="ml-1 underline">Cancel</button>{error ? <span role="alert" className="block text-red-700">{error}</span> : null}</form>;
 }

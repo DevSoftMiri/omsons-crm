@@ -1,6 +1,8 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
+import { ContactToolbar } from './contact-toolbar';
+import { useAuth } from '@/features/auth/auth-provider';
 import { AppShell } from '@/components/layout/app-shell';
 import {
   BoardView,
@@ -42,6 +44,7 @@ import { ListLoadingSkeleton } from '@/components/ui/loading-skeleton';
 
 type ContactRecord = {
   id: string;
+  ownerId?: string | null;
   firstName: string;
   lastName?: string | null;
   email?: string | null;
@@ -56,21 +59,6 @@ type ContactRecord = {
   owner?: { name?: string | null } | null;
   company?: { id?: string; name?: string | null } | null;
 };
-const contactSortOptions = [
-  { value: 'firstName', label: 'First name' },
-  { value: 'lastName', label: 'Last name' },
-  { value: 'createdAt', label: 'Create date' },
-  { value: 'department', label: 'Department' },
-  { value: 'roleInPurchase', label: 'Role in purchase' },
-  { value: 'company', label: 'Account' },
-  { value: 'owner', label: 'Contact owner' },
-  { value: 'leadStatus', label: 'Lead status' },
-  { value: 'lifecycleStage', label: 'Lifecycle stage' },
-  { value: 'title', label: 'Job title' },
-  { value: 'email', label: 'Email' },
-  { value: 'phone', label: 'Phone number' },
-  { value: 'contactSource', label: 'Contact source' },
-];
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 const phoneCountries = getCountries()
   .map((short) => ({
@@ -109,10 +97,17 @@ function getPurchaseRoleColor(role: string) {
 }
 
 export function ContactsPage() {
+  const { user } = useAuth();
+  const [loadedContext, setLoadedContext] = useState('');
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeSegment, setActiveSegment] = useState('All contacts');
+  const scope = activeSegment === 'My contacts' ? 'mine' : 'all';
+  const context = JSON.stringify([user?.id, scope]);
+  const activeContext = useRef(context);
+  activeContext.current = context;
+  const displayLoading = loading || loadedContext !== context;
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [addStage, setAddStage] = useState('');
@@ -126,19 +121,21 @@ export function ContactsPage() {
   const [actionError, setActionError] = useState('');
   const [actionContactId, setActionContactId] = useState<string | null>(null);
   const loadVersion = useRef(0);
-  const loadContacts = useCallback(async (showLoading = true) => {
+  const loadContacts = useCallback(async (showLoading = true, signal?: AbortSignal) => {
+    if (!user?.id || activeContext.current !== context) return;
     const version = ++loadVersion.current;
     if (showLoading) setLoading(true);
     setError('');
     try {
-      const response = await fetch(`${API_URL}/contacts?page=1&limit=100`, { headers: createHeaders(createIdempotencyKey()) });
+      const response = await fetch(`${API_URL}/contacts?page=1&limit=100&scope=${scope}`, { signal, cache: 'no-store', headers: createHeaders(createIdempotencyKey()) });
       const payload = await response.json().catch(() => null);
-      if (version !== loadVersion.current) return;
+      if (signal?.aborted || version !== loadVersion.current || activeContext.current !== context) return;
       if (!response.ok) throw new Error('Unable to load contacts');
       const value = payload as {
         data?: ContactRecord[];
         value?: ContactRecord[];
       } | null;
+      setLoadedContext(context);
       setContacts(
         Array.isArray(payload)
           ? payload
@@ -149,18 +146,22 @@ export function ContactsPage() {
               : [],
       );
     } catch (caught) {
-      if (version !== loadVersion.current) return;
+      if (signal?.aborted || version !== loadVersion.current || activeContext.current !== context) return;
+      setContacts([]); setLoadedContext(context);
       setError(
         caught instanceof Error ? caught.message : 'Unable to load contacts',
       );
     } finally {
-      if (version === loadVersion.current) setLoading(false);
+      if (!signal?.aborted && version === loadVersion.current && activeContext.current === context) setLoading(false);
     }
-  }, []);
+  }, [user?.id, scope, context]);
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadContacts(true), 150);
+    const controller = new AbortController();
+    setOpenMenuId(null); setEditingContact(null); setAddStage('');
+    const timer = window.setTimeout(() => void loadContacts(true, controller.signal), 150);
     return () => {
       window.clearTimeout(timer);
+      controller.abort();
       loadVersion.current += 1;
     };
   }, [loadContacts]);
@@ -183,7 +184,8 @@ export function ContactsPage() {
         headers: createHeaders(createIdempotencyKey()),
       });
       if (!response.ok) throw new Error('Unable to delete contact');
-      setContacts((current) => current.filter((item) => item.id !== contact.id));
+      if (activeContext.current !== context) return;
+      await loadContacts(false);
       setOpenMenuId(null);
     } catch (caught) {
       setActionError(
@@ -206,10 +208,8 @@ export function ContactsPage() {
         body: JSON.stringify(values),
       });
       if (!response.ok) throw new Error('Unable to update contact');
-      const updated = (await response.json()) as ContactRecord;
-      setContacts((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      if (activeContext.current !== context) return;
+      await loadContacts(false);
       setEditingContact(null);
     } catch (caught) {
       setActionError(
@@ -233,6 +233,7 @@ export function ContactsPage() {
     </div>
   );
   const visibleContacts = contacts.filter((contact) =>
+    loadedContext === context && (scope !== 'mine' || contact.ownerId === user?.id) &&
     `${contact.firstName} ${contact.lastName ?? ''} ${contact.email ?? ''}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
@@ -271,16 +272,17 @@ export function ContactsPage() {
             setSearch={setSearch}
             activeView="board"
           />
-          {loading ? <ListLoadingSkeleton rows={6} /> : <SharedContactBoard
-            records={contacts}
-            key={addStage || 'none'}
+          {displayLoading ? <ListLoadingSkeleton rows={6} /> : error ? <div role="alert" className="p-6 text-red-700">{error}<button type="button" className="ml-3 underline" onClick={() => void loadContacts(true)}>Retry</button></div> : <><p className="px-2 text-sm text-[#516f90]">{sortedContacts.length} contacts</p>{sortedContacts.length === 0 ? <p className="p-4 text-sm text-[#516f90]">No contacts found.</p> : null}<SharedContactBoard
+            records={sortedContacts}
+            key={`${context}:${addStage || 'none'}`}
             initialAddStage={addStage}
             onCloseAdd={() => setAddStage('')}
             onCreated={() => void loadContacts(false)}
             onEdit={(id) => { const contact = contacts.find((item) => item.id === id); if (contact) setEditingContact(contact); }}
             onDelete={(id) => { const contact = contacts.find((item) => item.id === id); if (contact) void deleteContact(contact); }}
-          />}
-          {editingContact ? <ContactEditForm
+          /></>}
+          {actionError ? <p role="alert" className="p-3 text-red-700">{actionError}</p> : null}
+          {editingContact && loadedContext === context ? <ContactEditForm
             contact={editingContact}
             onCancel={() => setEditingContact(null)}
             onSave={(values) => void updateContact(editingContact, values)}
@@ -307,8 +309,8 @@ export function ContactsPage() {
           setSearch={setSearch}
           activeView="table"
         />
-        <SharedContactBoard
-          records={contacts}
+        <SharedContactBoard key={context}
+          records={sortedContacts}
           initialAddStage={addStage}
           onCloseAdd={() => setAddStage('')}
           onCreated={() => void loadContacts(false)}
@@ -321,7 +323,7 @@ export function ContactsPage() {
             {actionError}
           </p>
         ) : null}
-        <div className="mt-3 overflow-x-auto rounded-md border border-[#e2e7ec]">
+        {displayLoading ? <ListLoadingSkeleton rows={6} /> : error ? <div role="alert" className="p-6 text-red-700">{error}<button type="button" className="ml-3 underline" onClick={() => void loadContacts(true)}>Retry</button></div> : <div className="mt-3 overflow-x-auto rounded-md border border-[#e2e7ec]">
           <table className="min-w-[1180px] w-full table-fixed text-left text-xs">
             <thead className="bg-[#f7f9fb] text-[#516f90]">
               <tr>
@@ -457,11 +459,11 @@ export function ContactsPage() {
             </tbody>
           </table>
           <div className="h-28" />
-        </div>
+        </div>}
         <div className="flex items-center justify-between pt-2 text-xs text-[#516f90]">
           <span>{sortedContacts.length} contacts</span>
           <div className="flex gap-2">
-            <button className="grid h-8 w-8 place-items-center rounded-md border border-[#dbe4ed]">
+            <button aria-label="Refresh contacts" type="button" onClick={() => void loadContacts(true)} className="grid h-8 w-8 place-items-center rounded-md border border-[#dbe4ed]">
               <RefreshCw className="h-4 w-4" />
             </button>
             <button className="rounded-md border border-[#dbe4ed] px-3 py-2">
@@ -474,7 +476,7 @@ export function ContactsPage() {
             </button>
           </div>
         </div>
-        {editingContact ? (
+        {editingContact && loadedContext === context ? (
           <ContactEditForm
             contact={editingContact}
             onCancel={() => setEditingContact(null)}
@@ -813,6 +815,7 @@ function SharedContactBoard({
         body: JSON.stringify({ lifecycleStage: targetLabel }),
       });
       if (!response.ok) throw new Error('Unable to save contact lifecycle stage');
+      onCreated?.();
     } catch (error) {
       setColumns(previous);
       window.alert(error instanceof Error ? error.message : 'Unable to save contact lifecycle stage');
@@ -1631,227 +1634,6 @@ type ContactCard = {
   roleInPurchase: string;
   ago: string;
 };
-
-function ContactToolbar({
-  activeSegment,
-  setActiveSegment,
-  onTable,
-  filtersVisible,
-  setFiltersVisible,
-  sortBy,
-  sortDirection,
-  setSortBy,
-  setSortDirection,
-  search,
-  setSearch,
-  activeView,
-  onBoard,
-}: {
-  activeSegment: string;
-  setActiveSegment: (value: string) => void;
-  onTable: () => void;
-  filtersVisible: boolean;
-  setFiltersVisible: (value: boolean) => void;
-  sortBy: string;
-  sortDirection: SortDirection;
-  setSortBy: (value: string) => void;
-  setSortDirection: (value: SortDirection) => void;
-  search: string;
-  setSearch: (value: string) => void;
-  activeView: 'board' | 'table';
-  onBoard?: () => void;
-}) {
-  return (
-    <CollectionPageHeader
-      activeView={activeSegment}
-      onViewChange={setActiveSegment}
-      savedViews={[
-        'All contacts',
-        'Newsletter subscribers',
-        'Unsubscribed',
-        'All customers',
-      ].map((label, index) => ({
-        label,
-        count: index === 0 ? undefined : undefined,
-        icon: <UsersRound className="h-4 w-4" />,
-      }))}
-      toolbar={
-        <>
-          <label className="flex h-10 w-64 items-center gap-2 rounded-md border border-[#cbd6e2] px-3 text-sm text-[#516f90]">
-            <Search className="h-4 w-4" />
-            <input
-              className="min-w-0 flex-1 outline-none"
-              placeholder="Search contacts..."
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <button
-            className="inline-flex h-10 items-center gap-2 rounded-md border border-[#cbd6e2] px-3 text-sm font-semibold"
-            onClick={() => setFiltersVisible(!filtersVisible)}
-            type="button"
-          >
-            <Filter className="h-4 w-4" />
-            Filter
-          </button>
-          <SortMenu
-            options={contactSortOptions}
-            value={sortBy}
-            direction={sortDirection}
-            onChange={(value, direction) => {
-              setSortBy(value);
-              setSortDirection(direction);
-            }}
-          />
-        </>
-      }
-      actions={
-        <div className="flex items-center gap-2">
-          <IconButton
-            active={activeView === 'board'}
-            onClick={onBoard}
-            aria-label="Board view"
-          >
-            <Grid2X2 className="h-4 w-4" />
-          </IconButton>
-          <IconButton
-            active={activeView === 'table'}
-            onClick={onTable}
-            aria-label="Table view"
-          >
-            <Columns3 className="h-4 w-4" />
-          </IconButton>
-          <button className="inline-flex h-10 items-center gap-2 rounded-md border border-[#cbd6e2] px-3 text-sm font-semibold">
-            <SlidersHorizontal className="h-4 w-4" />
-            Columns
-          </button>
-        </div>
-      }
-      filters={
-        <>
-          <span>
-            Contact owner <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Create date <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Last activity date <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Lead status <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <IconButton className="h-8 w-8 rounded-full">
-            <Plus className="h-4 w-4" />
-          </IconButton>
-          <button className="font-semibold text-[#ff5c35]">
-            {' '}
-            &nbsp;Advanced filters
-          </button>
-        </>
-      }
-    />
-  );
-  /* legacy toolbar markup intentionally removed; CollectionPageHeader is shared by both views. */
-  /* return (
-    <div className="mb-4">
-      <div className="flex items-center gap-7 overflow-x-auto border-b border-[#dbe4ed] px-2 text-sm text-[#516f90]">
-        {[
-          "All contacts",
-          "Newsletter subscribers",
-          "Unsubscribed",
-          "All customers",
-        ].map((item, index) => (
-          <button
-            key={item}
-            onClick={() => setActiveSegment(item)}
-            className={`flex shrink-0 items-center gap-2 border-b-2 px-1 py-3 font-semibold ${activeSegment === item ? "border-[#ff5c35] text-[#ff5c35]" : "border-transparent"}`}
-            type="button"
-          >
-            <UsersRound className="h-5 w-5" />
-            {item}
-            {index === 0 ? (
-              <span className="rounded-full bg-[#fff0e9] px-1.5 text-[#ff5c35]">
-                2
-              </span>
-            ) : null}
-          </button>
-        ))}
-        <button className="text-xl" type="button">
-          <Plus className="h-4 w-4" />
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <div className="flex flex-wrap gap-2">
-          <label className="flex h-11 w-64 items-center gap-2 rounded-md border border-[#cbd6e2] px-4 text-sm text-[#516f90]">
-            <Search className="h-5 w-5" />
-            <input
-              className="min-w-0 flex-1 outline-none"
-              placeholder="Search contacts..."
-            />
-          </label>
-          <button
-            className="inline-flex h-11 items-center gap-2 rounded-md border border-[#cbd6e2] px-4 text-sm font-semibold"
-            onClick={() => setFiltersVisible(!filtersVisible)}
-            type="button"
-          >
-            <Filter className="h-4 w-4" />
-            Filter
-          </button>
-          <ToolbarButton
-            icon={<ListFilter className="h-4 w-4" />}
-            label="Sort by"
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            className="grid h-11 w-11 place-items-center rounded-md border border-[#ffb397] bg-[#fff7f3] text-[#ff5c35]"
-            type="button"
-          >
-            <Grid2X2 className="h-5 w-5" />
-          </button>
-          <button
-            onClick={onTable}
-            className="grid h-11 w-11 place-items-center rounded-md border border-[#cbd6e2]"
-            type="button"
-          >
-            <Columns3 className="h-5 w-5" />
-          </button>
-          <button
-            className="inline-flex h-11 items-center gap-2 rounded-md border border-[#cbd6e2] px-4 text-sm font-semibold"
-            type="button"
-          >
-            <SlidersHorizontal className="h-5 w-5" />
-            Columns
-          </button>
-        </div>
-      </div>
-      {filtersVisible ? (
-        <div className="flex flex-wrap items-center gap-6 text-sm font-semibold text-[#213343]">
-          <span>
-            Contact owner <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Create date <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Last activity date <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <span>
-            Lead status <ChevronDown className="inline h-4 w-4" />
-          </span>
-          <button
-            className="font-semibold text-[#ff5c35]"
-            onClick={() => setFiltersVisible(false)}
-            type="button"
-          >
-            Hide filters
-          </button>
-        </div>
-      ) : null}
-    </div>
-  ); */
-}
 
 function ToolbarButton({
   icon,
