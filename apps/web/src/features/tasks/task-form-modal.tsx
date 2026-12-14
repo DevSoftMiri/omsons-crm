@@ -70,7 +70,7 @@ export function TaskFormModal({
 }) {
   const [title, setTitle] = useState(task?.title || "");
   const [dueAt, setDueAt] = useState(
-    localValue(task?.dueAt) || localValue(new Date().toISOString()),
+    localValue(task?.dueAt) || localValue(new Date(Date.now() + 60 * 60 * 1000).toISOString()),
   );
   const [modeValue, setModeValue] = useState<ReminderMode>(
     task?.reminderAt ? "custom" : "",
@@ -166,13 +166,6 @@ export function TaskFormModal({
   const dueTimeValue = dueDate
     ? `${pad(dueDate.getHours())}:${pad(dueDate.getMinutes())}`
     : undefined;
-  useEffect(() => {
-    document
-      .querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
-      .forEach((input) => {
-        input.min = minDateTime;
-      });
-  }, [dueDate, minDateTime]);
   useEffect(() => {
     if (editorRef.current) editorRef.current.innerHTML = notes || "";
   }, [task?.id]);
@@ -376,6 +369,9 @@ export function TaskFormModal({
               <button type="button" aria-label="Insert link" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("createLink", window.prompt("Link URL") || "")}>Link</button>
             </div>
           </div>
+          <p className="mt-4 border-t pt-4 text-sm font-semibold text-[#213343]">
+            Associated with {mode === "company" ? company?.name || "1 record" : companyId ? companies.find((item) => item.id === companyId)?.name || "1 record" : "1 record"}
+          </p>
           {error ? (
             <p className="mt-3 rounded bg-red-50 p-2 text-sm text-red-700">
               {error}
