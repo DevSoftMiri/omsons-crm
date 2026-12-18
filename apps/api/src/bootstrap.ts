@@ -4,6 +4,7 @@ import { ConfigService } from "@nestjs/config";
 import { AppModule } from "./app.module";
 import { HttpExceptionFilter } from "./common/filters/http-exception.filter";
 import cookieParser from "cookie-parser";
+import compression from "compression";
 
 export async function createApp() {
   const app = await NestFactory.create(AppModule);
@@ -11,6 +12,7 @@ export async function createApp() {
 
   app.setGlobalPrefix("api");
   app.use(cookieParser());
+  app.use(compression());
 
   const configuredOrigins = config.get(
     "CORS_ORIGIN",

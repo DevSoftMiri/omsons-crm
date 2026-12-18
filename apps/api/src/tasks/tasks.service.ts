@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, canAccessOwner, visibleOwnerIds } from "../common/access-scope";
+import { CompanyActivityService } from "../company-activity/company-activity.service";
 
 const parseActivityDate = (value: unknown) => {
   const raw = String(value);
@@ -9,7 +10,7 @@ const parseActivityDate = (value: unknown) => {
 
 @Injectable()
 export class TasksService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly companyActivity: CompanyActivityService) {}
 
   private readonly include = {
     assignee: { select: { id: true, name: true } },
@@ -37,23 +38,31 @@ export class TasksService {
   async create(body: Record<string, unknown>, user: AccessUser) {
     const data = await this.data({ ...body, assigneeId: body.assigneeId || user.sub }, false, user);
     const task = await this.prisma.task.create({ data: data as any, include: this.include });
+    if (task.companyId) await this.companyActivity.record(this.prisma, { companyId: task.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "TASK", action: "created", sourceType: "TASK", sourceId: task.id, sourceLabel: task.title, afterValues: { title: task.title, status: task.status, priority: task.priority, dueAt: task.dueAt, reminderAt: task.reminderAt, assigneeId: task.assigneeId, contactId: task.contactId }, dedupeKey: `task:${task.id}:created` });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task created: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
   }
 
   async update(id: string, body: Record<string, unknown>, user: AccessUser) {
-    const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true } });
+    const existing = await this.prisma.task.findUnique({ where: { id }, select: { id: true, title: true, status: true, priority: true, dueAt: true, reminderAt: true, assigneeId: true, contactId: true, companyId: true } });
     if (!existing || !canAccessOwner(user, existing.assigneeId)) throw new NotFoundException("Task not found");
     const data = await this.data(body, true, user);
     const task = await this.prisma.task.update({ where: { id }, data: data as any, include: this.include });
+    if (task.companyId) {
+      const fields = ["title", "status", "priority", "dueAt", "reminderAt", "assigneeId", "contactId", "companyId"] as const;
+      const changedFields = fields.filter((field) => String(existing[field] ?? "") !== String(task[field] ?? "")).map((field) => ({ field, label: field, previous: existing[field], next: task[field] }));
+      if (changedFields.length) await this.companyActivity.record(this.prisma, { companyId: task.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "TASK", action: "updated", sourceType: "TASK", sourceId: task.id, sourceLabel: task.title, beforeValues: Object.fromEntries(changedFields.map((item) => [item.field, item.previous])), afterValues: Object.fromEntries(changedFields.map((item) => [item.field, item.next])), changedFields, dedupeKey: `task:${task.id}:updated:${task.updatedAt.toISOString()}` });
+    }
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task updated: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;
   }
 
   async remove(id: string, user: AccessUser) {
-    const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true } });
+    const existing = await this.prisma.task.findUnique({ where: { id }, select: { assigneeId: true, companyId: true, title: true } });
     if (!existing || !canAccessOwner(user, existing.assigneeId)) throw new NotFoundException("Task not found");
-    return this.prisma.task.delete({ where: { id } });
+    const result = await this.prisma.task.delete({ where: { id } });
+    if (existing.companyId) await this.companyActivity.record(this.prisma, { companyId: existing.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "TASK", action: "deleted", sourceType: "TASK", sourceId: id, sourceLabel: existing.title, beforeValues: { title: existing.title }, dedupeKey: `task:${id}:deleted:${Date.now()}` });
+    return result;
   }
 
   private async data(body: Record<string, unknown>, partial = false, user?: AccessUser) {

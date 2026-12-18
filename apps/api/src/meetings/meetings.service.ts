@@ -10,6 +10,7 @@ import {
   isAdmin,
   visibleOwnerIds,
 } from "../common/access-scope";
+import { CompanyActivityService } from "../company-activity/company-activity.service";
 
 const select = {
   id: true,
@@ -37,7 +38,7 @@ const parseActivityDate = (value: unknown) => {
 
 @Injectable()
 export class MeetingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly companyActivity: CompanyActivityService) {}
 
   private readonly reminderOffsets = [
     { minutes: 10080, label: "1 week before" },
@@ -137,13 +138,20 @@ export class MeetingsService {
           userId: meeting.ownerId || null,
         },
       });
+    if (meeting.companyId)
+      await this.companyActivity.record(this.prisma, {
+        companyId: meeting.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub,
+        eventType: "MEETING", action: "created", sourceType: "MEETING", sourceId: meeting.id, sourceLabel: meeting.name,
+        afterValues: { name: meeting.name, activityAt: meeting.activityAt, type: meeting.type, outcome: meeting.outcome, location: meeting.location },
+        dedupeKey: `meeting:${meeting.id}:created`,
+      });
     return meeting;
   }
 
   async update(id: string, body: Record<string, unknown>, user: AccessUser) {
     const existing = await this.prisma.meeting.findUnique({
       where: { id },
-      select: { ownerId: true },
+      select: { ownerId: true, companyId: true, name: true, activityAt: true, type: true, outcome: true, location: true },
     });
     if (!existing || !canAccessOwner(user, existing.ownerId))
       throw new NotFoundException("Meeting not found");
@@ -168,17 +176,34 @@ export class MeetingsService {
           userId: meeting.ownerId || null,
         },
       });
+    if (meeting.companyId) {
+      const fields = ["name", "activityAt", "type", "outcome", "location"] as const;
+      const changedFields = fields.filter((field) => String((existing as Record<string, unknown>)[field] ?? "") !== String((meeting as Record<string, unknown>)[field] ?? "")).map((field) => ({ field, label: field, previous: (existing as Record<string, unknown>)[field], next: (meeting as Record<string, unknown>)[field] }));
+      if (changedFields.length) await this.companyActivity.record(this.prisma, {
+        companyId: meeting.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub,
+        eventType: "MEETING", action: "updated", sourceType: "MEETING", sourceId: meeting.id, sourceLabel: meeting.name,
+        beforeValues: Object.fromEntries(changedFields.map((item) => [item.field, item.previous])),
+        afterValues: Object.fromEntries(changedFields.map((item) => [item.field, item.next])),
+        changedFields, dedupeKey: `meeting:${meeting.id}:updated:${meeting.updatedAt.toISOString()}`,
+      });
+    }
     return meeting;
   }
 
   async remove(id: string, user: AccessUser) {
     const existing = await this.prisma.meeting.findUnique({
       where: { id },
-      select: { ownerId: true },
+      select: { ownerId: true, companyId: true, name: true },
     });
     if (!existing || !canAccessOwner(user, existing.ownerId))
       throw new NotFoundException("Meeting not found");
-    return this.prisma.meeting.delete({ where: { id }, select: { id: true } });
+    const result = await this.prisma.meeting.delete({ where: { id }, select: { id: true } });
+    if (existing.companyId) await this.companyActivity.record(this.prisma, {
+      companyId: existing.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub,
+      eventType: "MEETING", action: "deleted", sourceType: "MEETING", sourceId: id, sourceLabel: existing.name,
+      beforeValues: { name: existing.name }, dedupeKey: `meeting:${id}:deleted:${Date.now()}`,
+    });
+    return result;
   }
 
   async reminders(user: AccessUser) {

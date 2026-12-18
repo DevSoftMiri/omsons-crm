@@ -26,6 +26,9 @@ import { NotesModule } from "./notes/notes.module";
 import { TasksModule } from "./tasks/tasks.module";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { ReportsModule } from "./reports/reports.module";
+import { CompanyActivityModule } from "./company-activity/company-activity.module";
+import { CallsModule } from "./calls/calls.module";
+import { EmailsModule } from "./emails/emails.module";
 
 const crmCrudModules = [
   ["RolesModule", "roles"],
@@ -72,6 +75,9 @@ const queueModules = queueEnabled ? [
     NotesModule,
     TasksModule,
     ReportsModule,
+    CompanyActivityModule,
+    CallsModule,
+    EmailsModule,
     DashboardModule,
     SegmentsModule,
     AuditLogsModule,

@@ -3,13 +3,29 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CompanyDto } from "./companies.dto";
 import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
+import { CompanyActivityService } from "../company-activity/company-activity.service";
 
 export const COMPANY_LIFECYCLE_STAGES = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"] as const;
+
+const COMPANY_TRACKED_FIELDS = [
+  "name", "industry", "domainName", "website", "phone", "city", "state", "postalCode", "country",
+  "numberOfEmployees", "timeZone", "description", "linkedinCompanyPage", "accountSource", "gstNumber",
+  "billingStreet", "billingCity", "billingState", "billingPostalCode", "billingCountry",
+  "shippingStreet", "shippingCity", "shippingState", "shippingPostalCode", "shippingCountry", "shippingSameAsBilling",
+  "parentCompanyId", "ownerId", "ownerName", "lifecycleStage", "regions", "customerType", "marketType", "companySize",
+  "annualRevenue", "customerSince", "targetAccount", "idealCustomerProfileTier",
+  "numberOfBlockers", "numberOfBuyingRoleContacts", "numberOfDecisionMakers", "customFields"
+] as const;
+
+const actorLabel = (user?: AccessUser) => user?.email ?? user?.sub ?? "System";
+
+// Arrays/objects (regions, customFields) need structural comparison; everything else compares as a string.
+const diffValue = (value: unknown) => (value && typeof value === "object") ? JSON.stringify(value) : String(value ?? "");
 
 @Injectable()
 export class CompaniesService {
   // Keep the dependency typed for NestJS metadata; the cast isolates generated-client typing differences.
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly companyActivity: CompanyActivityService) {}
   private get db(): any { return this.prisma; }
 
   private readonly filterAssociations = new Set(["Company", "Contact", "Deal", "Lead", "Activity", "Note", "Task", "User", "Call", "Email", "Meeting"]);
@@ -126,12 +142,19 @@ export class CompaniesService {
     await this.validateParent(undefined, data.parentCompanyId);
     const latest = await this.prisma.company.aggregate({ _max: { accountNumber: true } });
     const accountNumber = (latest._max.accountNumber ?? 0) + 1;
-    return this.prisma.company.create({ data: { ...data, accountNumber, createdById }, include: this.include });
+    const company = await this.prisma.company.create({ data: { ...data, accountNumber, createdById }, include: this.include });
+    await this.companyActivity.record(this.prisma, {
+      companyId: company.id, actorId: user?.sub ?? createdById ?? null, actorLabel: actorLabel(user),
+      eventType: "COMPANY", action: "created", sourceType: "COMPANY", sourceId: company.id, sourceLabel: company.name,
+      afterValues: { name: company.name, industry: company.industry, lifecycleStage: company.lifecycleStage, customerType: company.customerType, companySize: company.companySize, ownerId: company.ownerId, city: company.city, state: company.state, country: company.country },
+      dedupeKey: `company:${company.id}:created`
+    });
+    return company;
   }
 
   async update(id: string, dto: CompanyDto, user?: AccessUser) {
     const data = this.normalize(dto);
-    await this.findOne(id, user);
+    const existing = await this.findOne(id, user);
     if (user) data.ownerId = user.sub;
     await this.validateParent(id, data.parentCompanyId);
     // PATCH requests from the detail header only contain one editable field.
@@ -146,7 +169,20 @@ export class CompaniesService {
       (data as Record<string, unknown>).ownerName = String(dto.ownerName ?? "").trim().replace(/\s+/g, " ") || null;
       if (user) data.ownerId = user.sub;
     }
-    return this.prisma.company.update({ where: { id }, data, include: this.include });
+    const company = await this.prisma.company.update({ where: { id }, data, include: this.include });
+    const changedFields = COMPANY_TRACKED_FIELDS
+      .filter((field) => diffValue((existing as Record<string, unknown>)[field]) !== diffValue((company as Record<string, unknown>)[field]))
+      .map((field) => ({ field, label: field, previous: (existing as Record<string, unknown>)[field], next: (company as Record<string, unknown>)[field] }));
+    if (changedFields.length) {
+      await this.companyActivity.record(this.prisma, {
+        companyId: company.id, actorId: user?.sub ?? null, actorLabel: actorLabel(user),
+        eventType: "COMPANY", action: "updated", sourceType: "COMPANY", sourceId: company.id, sourceLabel: company.name,
+        beforeValues: Object.fromEntries(changedFields.map((item) => [item.field, item.previous])),
+        afterValues: Object.fromEntries(changedFields.map((item) => [item.field, item.next])),
+        changedFields, dedupeKey: `company:${company.id}:updated:${company.updatedAt.toISOString()}`
+      });
+    }
+    return company;
   }
 
   async metrics(id: string, user: AccessUser) {
@@ -175,11 +211,19 @@ export class CompaniesService {
   }
 
   async addContact(companyId: string, body: Record<string, unknown>, ownerId: string | null, user?: AccessUser) {
-    await this.findOne(companyId, user);
+    const company = await this.findOne(companyId, user);
     if (typeof body.firstName !== "string" || !body.firstName.trim()) throw new BadRequestException("First name is required");
     const email = typeof body.email === "string" ? body.email.trim() || null : null;
     if (email && await this.prisma.contact.findFirst({ where: { companyId, email: { equals: email, mode: "insensitive" } }, select: { id: true } })) throw new ConflictException("A contact with this email already exists for this company");
-    return this.prisma.contact.create({ data: { firstName: body.firstName.trim(), lastName: typeof body.lastName === "string" ? body.lastName.trim() || null : null, email, phone: typeof body.phone === "string" ? body.phone.trim() || null : null, title: typeof body.title === "string" ? body.title.trim() || null : null, department: typeof body.department === "string" ? body.department.trim() || null : null, roleInPurchase: typeof body.roleInPurchase === "string" ? body.roleInPurchase.trim() || null : null, ownerId, lifecycleStage: typeof body.lifecycleStage === "string" ? body.lifecycleStage || null : null, leadStatus: typeof body.leadStatus === "string" ? body.leadStatus || null : null, lastContactedAt: body.lastContactedAt ? new Date(String(body.lastContactedAt)) : null, nextFollowUpAt: body.nextFollowUpAt ? new Date(String(body.nextFollowUpAt)) : null, contactSource: typeof body.contactSource === "string" ? body.contactSource || null : null, companyId } });
+    const contact = await this.prisma.contact.create({ data: { firstName: body.firstName.trim(), lastName: typeof body.lastName === "string" ? body.lastName.trim() || null : null, email, phone: typeof body.phone === "string" ? body.phone.trim() || null : null, title: typeof body.title === "string" ? body.title.trim() || null : null, department: typeof body.department === "string" ? body.department.trim() || null : null, roleInPurchase: typeof body.roleInPurchase === "string" ? body.roleInPurchase.trim() || null : null, ownerId, lifecycleStage: typeof body.lifecycleStage === "string" ? body.lifecycleStage || null : null, leadStatus: typeof body.leadStatus === "string" ? body.leadStatus || null : null, lastContactedAt: body.lastContactedAt ? new Date(String(body.lastContactedAt)) : null, nextFollowUpAt: body.nextFollowUpAt ? new Date(String(body.nextFollowUpAt)) : null, contactSource: typeof body.contactSource === "string" ? body.contactSource || null : null, companyId } });
+    await this.companyActivity.record(this.prisma, {
+      companyId: company.id, actorId: user?.sub ?? null, actorLabel: actorLabel(user),
+      eventType: "CONTACT", action: "created", sourceType: "CONTACT", sourceId: contact.id,
+      sourceLabel: `${contact.firstName} ${contact.lastName ?? ""}`.trim(),
+      afterValues: { firstName: contact.firstName, lastName: contact.lastName, email: contact.email, title: contact.title },
+      dedupeKey: `contact:${contact.id}:created`
+    });
+    return contact;
   }
 
   async listContacts(companyId: string, user: AccessUser) {
@@ -189,25 +233,49 @@ export class CompaniesService {
   }
 
   async linkContact(companyId: string, contactId: string, user: AccessUser) {
-    await this.findOne(companyId, user);
+    const company = await this.findOne(companyId, user);
     const ownerIds = visibleOwnerIds(user);
-    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true, companyId: true, email: true } });
+    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true, companyId: true, email: true, firstName: true, lastName: true } });
     if (!contact) throw new NotFoundException("Contact not found");
     if (contact.companyId && contact.companyId !== companyId) throw new ConflictException("This contact is already assigned to another company");
     if (contact.email && await this.prisma.contact.findFirst({ where: { companyId, email: { equals: contact.email, mode: "insensitive" }, id: { not: contactId } }, select: { id: true } })) throw new ConflictException("A contact with this email already exists for this company");
-    return this.prisma.contact.update({ where: { id: contactId }, data: { companyId } });
+    const updated = await this.prisma.contact.update({ where: { id: contactId }, data: { companyId } });
+    await this.companyActivity.record(this.prisma, {
+      companyId: company.id, actorId: user.sub, actorLabel: actorLabel(user),
+      eventType: "CONTACT", action: "associated", sourceType: "CONTACT", sourceId: contactId,
+      sourceLabel: `${contact.firstName} ${contact.lastName ?? ""}`.trim(),
+      dedupeKey: `contact:${contactId}:associated:${companyId}:${Date.now()}`
+    });
+    return updated;
   }
 
   async unlinkContact(companyId: string, contactId: string, user: AccessUser) {
-    await this.findOne(companyId, user);
+    const company = await this.findOne(companyId, user);
     const ownerIds = visibleOwnerIds(user);
-    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, companyId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true } });
+    const contact = await this.prisma.contact.findFirst({ where: { id: contactId, companyId, ...(ownerIds ? { ownerId: { in: ownerIds } } : {}) }, select: { id: true, firstName: true, lastName: true } });
     if (!contact) throw new NotFoundException("Contact is not associated with this company");
-    return this.prisma.contact.update({ where: { id: contactId }, data: { companyId: null } });
+    const updated = await this.prisma.contact.update({ where: { id: contactId }, data: { companyId: null } });
+    await this.companyActivity.record(this.prisma, {
+      companyId: company.id, actorId: user.sub, actorLabel: actorLabel(user),
+      eventType: "CONTACT", action: "disassociated", sourceType: "CONTACT", sourceId: contactId,
+      sourceLabel: `${contact.firstName} ${contact.lastName ?? ""}`.trim(),
+      dedupeKey: `contact:${contactId}:disassociated:${companyId}:${Date.now()}`
+    });
+    return updated;
   }
 
-  async archive(id: string, user: AccessUser) { await this.findOne(id, user); return this.prisma.company.update({ where: { id }, data: { isArchived: true }, include: this.include }); }
-  async restore(id: string, user: AccessUser) { await this.findOne(id, user); return this.prisma.company.update({ where: { id }, data: { isArchived: false }, include: this.include }); }
+  async archive(id: string, user: AccessUser) {
+    const existing = await this.findOne(id, user);
+    const company = await this.prisma.company.update({ where: { id }, data: { isArchived: true }, include: this.include });
+    await this.companyActivity.record(this.prisma, { companyId: id, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "archived", sourceType: "COMPANY", sourceId: id, sourceLabel: existing.name, dedupeKey: `company:${id}:archived:${Date.now()}` });
+    return company;
+  }
+  async restore(id: string, user: AccessUser) {
+    const existing = await this.findOne(id, user);
+    const company = await this.prisma.company.update({ where: { id }, data: { isArchived: false }, include: this.include });
+    await this.companyActivity.record(this.prisma, { companyId: id, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "restored", sourceType: "COMPANY", sourceId: id, sourceLabel: existing.name, dedupeKey: `company:${id}:restored:${Date.now()}` });
+    return company;
+  }
 
   async permanentlyDelete(id: string, reassignChildrenTo: string | undefined, user: AccessUser) {
     await this.findOne(id, user);
@@ -230,20 +298,30 @@ export class CompaniesService {
   }
 
   async addSubCompany(id: string, subCompanyId: string, user: AccessUser) {
-    await this.findOne(id, user);
-    await this.findOne(subCompanyId, user);
+    const parent = await this.findOne(id, user);
+    const child = await this.findOne(subCompanyId, user);
     await this.validateParent(subCompanyId, id);
     if (id === subCompanyId) throw new BadRequestException("A company cannot be its own sub-company");
     const sub = await this.prisma.company.findUnique({ where: { id: subCompanyId }, select: { isArchived: true, parentCompanyId: true } });
     if (!sub || sub.isArchived) throw new BadRequestException("Archived or missing companies cannot be linked");
     if (sub.parentCompanyId) throw new BadRequestException("Company is already linked to a parent");
-    return this.prisma.company.update({ where: { id: subCompanyId }, data: { parentCompanyId: id }, include: this.include });
+    const result = await this.prisma.company.update({ where: { id: subCompanyId }, data: { parentCompanyId: id }, include: this.include });
+    await Promise.all([
+      this.companyActivity.record(this.prisma, { companyId: id, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "linked sub-company", sourceType: "COMPANY", sourceId: subCompanyId, sourceLabel: child.name, dedupeKey: `company:${id}:linked-sub:${subCompanyId}:${Date.now()}` }),
+      this.companyActivity.record(this.prisma, { companyId: subCompanyId, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "linked to parent company", sourceType: "COMPANY", sourceId: id, sourceLabel: parent.name, dedupeKey: `company:${subCompanyId}:linked-parent:${id}:${Date.now()}` })
+    ]);
+    return result;
   }
 
   async unlinkSubCompany(id: string, subCompanyId: string, user: AccessUser) {
     const parent = await this.findOne(id, user);
-    await this.findOne(subCompanyId, user);
+    const child = await this.findOne(subCompanyId, user);
     if (!parent.subCompanies.some((company: { id: string }) => company.id === subCompanyId)) throw new BadRequestException("Company is not a direct sub-company");
-    return this.prisma.company.update({ where: { id: subCompanyId }, data: { parentCompanyId: null }, include: this.include });
+    const result = await this.prisma.company.update({ where: { id: subCompanyId }, data: { parentCompanyId: null }, include: this.include });
+    await Promise.all([
+      this.companyActivity.record(this.prisma, { companyId: id, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "unlinked sub-company", sourceType: "COMPANY", sourceId: subCompanyId, sourceLabel: child.name, dedupeKey: `company:${id}:unlinked-sub:${subCompanyId}:${Date.now()}` }),
+      this.companyActivity.record(this.prisma, { companyId: subCompanyId, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "unlinked from parent company", sourceType: "COMPANY", sourceId: id, sourceLabel: parent.name, dedupeKey: `company:${subCompanyId}:unlinked-parent:${id}:${Date.now()}` })
+    ]);
+    return result;
   }
 }

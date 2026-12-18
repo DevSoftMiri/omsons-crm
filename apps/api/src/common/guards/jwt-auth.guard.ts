@@ -11,14 +11,53 @@ import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { PrismaService } from "../../prisma/prisma.service";
 import { isMasterAdmin } from "../access-scope";
 
+type GuardUser = {
+  id: string;
+  managerId: string | null;
+  designation: string | null;
+  roles: { role: { name: string } }[];
+};
+
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
+  // This guard runs on every authenticated request. Refetching the whole User
+  // table (with role joins) each time was adding a full extra DB round trip to
+  // every single API call. Role/manager hierarchy changes rarely, so cache it
+  // for a short window and share it across all requests instead.
+  private static usersCache: { users: GuardUser[]; expiresAt: number } | null = null;
+  private static readonly USERS_CACHE_TTL_MS = 30_000;
+  private static inFlight: Promise<GuardUser[]> | null = null;
+
   constructor(
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly reflector: Reflector,
     private readonly prisma: PrismaService,
   ) {}
+
+  private async getUsers(): Promise<GuardUser[]> {
+    const cached = JwtAuthGuard.usersCache;
+    if (cached && cached.expiresAt > Date.now()) return cached.users;
+    if (JwtAuthGuard.inFlight) return JwtAuthGuard.inFlight;
+    const request = this.prisma.user
+      .findMany({
+        select: {
+          id: true,
+          managerId: true,
+          designation: true,
+          roles: { select: { role: { select: { name: true } } } },
+        },
+      })
+      .then((users) => {
+        JwtAuthGuard.usersCache = { users, expiresAt: Date.now() + JwtAuthGuard.USERS_CACHE_TTL_MS };
+        return users;
+      })
+      .finally(() => {
+        if (JwtAuthGuard.inFlight === request) JwtAuthGuard.inFlight = null;
+      });
+    JwtAuthGuard.inFlight = request;
+    return request;
+  }
 
   async canActivate(context: ExecutionContext) {
     if (
@@ -48,14 +87,7 @@ export class JwtAuthGuard implements CanActivate {
         email: string;
         roles: string[];
       }>(token, { secret: this.config.get("JWT_ACCESS_SECRET") });
-      const users = await this.prisma.user.findMany({
-        select: {
-          id: true,
-          managerId: true,
-          designation: true,
-          roles: { select: { role: { select: { name: true } } } },
-        },
-      });
+      const users = await this.getUsers();
       const children = new Map<string, string[]>();
       for (const item of users)
         if (item.managerId)

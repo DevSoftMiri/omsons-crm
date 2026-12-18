@@ -11,6 +11,10 @@ import { DetailLoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { MeetingModal, type Meeting } from "../meetings/meetings-page";
 import { useAuth } from "@/features/auth/auth-provider";
 import { TaskFormModal } from "@/features/tasks/task-form-modal";
+import { LogCallModal, callOutcomes } from "@/features/calls/log-call-modal";
+import { LogEmailModal, emailStatuses, type EmailContactOption } from "@/features/emails/log-email-modal";
+import { ComposeEmailModal } from "@/features/emails/compose-email-modal";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 import { currentLocalDateTimeInput, localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 import {
   Bot,
@@ -27,9 +31,14 @@ import {
   ExternalLink,
   FileUp,
   Mail,
+  MailOpen,
+  MailPlus,
   MapPin,
   MessageSquarePlus,
   Phone,
+  PhoneIncoming,
+  PhoneOutgoing,
+  SlidersHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -39,6 +48,8 @@ import {
   ThumbsDown,
   ThumbsUp,
   Ticket,
+  Reply,
+  Send,
   UserRound,
   UsersRound,
   Trash2,
@@ -62,6 +73,8 @@ const repairContactText = (value?: string | null) => {
 type CompanyDeal = { id: string; name: string; amount?: number | string | null; stage?: string | null; pipeline?: string | null; priority?: string | null; closeDate?: string | null; contactId?: string | null; company?: { id: string; name: string } | null; contact?: { id: string; firstName: string; lastName?: string | null } | null };
 type CompanyNote = { id: string; title?: string | null; body: string; createdAt: string; links?: Array<{ activityId: string; kind: string }> };
 type CompanyTask = { id: string; title: string; companyId: string; status?: "TODO" | "IN_PROGRESS" | "WAITING" | "COMPLETED"; dueAt?: string | null; reminderAt?: string | null; taskType?: string | null; priority?: string | null; queue?: string | null; notes?: string | null; doneAt?: string | null; assignee?: { id: string; name: string } | null; company?: { id: string; name: string } | null };
+type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; body?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
+type CompanyCall = { id: string; contactId?: string | null; outcome: string; direction: string; activityAt: string; notes?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
 type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
 
 const _info = [
@@ -91,16 +104,23 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
   const [selectedSubCompany, setSelectedSubCompany] = useState("");
   const [error, setError] = useState("");
   const [meetingModalOpen, setMeetingModalOpen] = useState(false);
+  const [callModalOpen, setCallModalOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [companyMeetings, setCompanyMeetings] = useState<Meeting[]>([]);
   const [companyNotes, setCompanyNotes] = useState<CompanyNote[]>([]);
   const [companyTasks, setCompanyTasks] = useState<CompanyTask[]>([]);
+  const [companyCalls, setCompanyCalls] = useState<CompanyCall[]>([]);
+  const [companyEmails, setCompanyEmails] = useState<CompanyEmail[]>([]);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<CompanyTask | null>(null);
   const [dealsLoading, setDealsLoading] = useState(false);
   const [dealsError, setDealsError] = useState("");
   const [meetingsLoading, setMeetingsLoading] = useState(false);
   const [meetingsError, setMeetingsError] = useState("");
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const showToast = (text: string, tone: ToastMessage["tone"] = "info") => setToast({ id: Date.now(), text, tone });
   const loadCompany = async () => {
     setMeetingsLoading(true);
     setMeetingsError("");
@@ -134,7 +154,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     setDealsLoading(true);
     setDealsError("");
     const linkedCompanyId = encodeURIComponent(resolvedCompanyId);
-    const [tasksResult, dealsResult, meetingsResult, notesResult] = await Promise.allSettled([
+    const [tasksResult, dealsResult, meetingsResult, notesResult, callsResult, emailsResult] = await Promise.allSettled([
       fetch(`${API_URL}/tasks?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyTask[] : []),
       fetch(`${API_URL}/deals?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => {
         if (!response.ok) throw new Error("Unable to load company deals");
@@ -146,10 +166,14 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
         return response.json() as Promise<{ data?: Meeting[]; limit?: number; total?: number }>;
       }),
       fetch(`${API_URL}/notes?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? (await response.json() as { data?: CompanyNote[] }).data ?? [] : []),
+      fetch(`${API_URL}/calls?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyCall[] : []),
+      fetch(`${API_URL}/emails?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyEmail[] : []),
     ]);
     const associatedDeals = dealsResult.status === "fulfilled" ? dealsResult.value : nestedDeals;
     setCompany((current) => current ? { ...current, deals: associatedDeals } : current);
     setCompanyTasks(tasksResult.status === "fulfilled" ? tasksResult.value : []);
+    setCompanyCalls(callsResult.status === "fulfilled" ? callsResult.value : []);
+    setCompanyEmails(emailsResult.status === "fulfilled" ? emailsResult.value : []);
     if (dealsResult.status === "rejected") setDealsError(dealsResult.reason instanceof Error ? dealsResult.reason.message : "Unable to load company deals");
     setDealsLoading(false);
     try {
@@ -189,6 +213,18 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     setMeetingModalOpen(true);
   };
   useEffect(() => {
+    void (async () => {
+      try {
+        const response = await fetch(`${API_URL}/users`, { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json() as { data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>;
+        setUsers(Array.isArray(payload) ? payload : payload.data ?? []);
+      } catch {
+        // The owner pickers fall back to the current user when the list is unavailable.
+      }
+    })();
+  }, []);
+  useEffect(() => {
     const onScroll = () => setHeaderCompact(window.scrollY > 40);
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -207,7 +243,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
           <span className="font-semibold text-[#213343]">{company?.name ?? "Loading account..."}</span>
         </div>
 
-        <CompanyHeader compact={headerCompact && !accountInformationExpanded} company={company} companies={companies} users={users} onRefresh={loadCompany} onOpenMeeting={() => void openMeeting()} onOpenTask={() => setTaskModalOpen(true)} onOpenNote={() => setNoteModalOpen(true)} onAccountInformationExpandedChange={setAccountInformationExpanded} />
+        <CompanyHeader compact={headerCompact && !accountInformationExpanded} company={company} companies={companies} users={users} onRefresh={loadCompany} onOpenMeeting={() => void openMeeting()} onOpenCall={() => setCallModalOpen(true)} onOpenTask={() => setTaskModalOpen(true)} onOpenNote={() => setNoteModalOpen(true)} onAccountInformationExpandedChange={setAccountInformationExpanded} />
         <section className="mt-4 space-y-3">
 
             <div className="grid grid-cols-4 border-b border-[#dbe4ed] bg-transparent text-sm">
@@ -228,7 +264,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
 
             {activeTab === "Overview" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <OverviewWorkspace />
+                <OverviewWorkspace company={company} meetings={companyMeetings} notes={companyNotes} tasks={companyTasks} deals={company?.deals ?? []} meetingsLoading={meetingsLoading} meetingsError={meetingsError} dealsLoading={dealsLoading} dealsError={dealsError} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -239,7 +275,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
             {activeTab === "Activities" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <ActivityWorkspace company={company} meetings={companyMeetings} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
+                <ActivityWorkspace company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -265,6 +301,49 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
         </section>
       </div>
       {noteModalOpen && company ? <CreateNoteModal company={company} users={users} onClose={() => setNoteModalOpen(false)} onSaved={async () => { setNoteModalOpen(false); await loadCompany(); }} /> : null}
+      {callModalOpen && company ? (
+        <LogCallModal
+          company={{ id: company.id, name: company.name }}
+          contacts={company.contacts ?? []}
+          users={users}
+          currentUserId={user?.id}
+          onClose={() => setCallModalOpen(false)}
+          onSaved={async () => {
+            setCallModalOpen(false);
+            await loadCompany();
+            showToast("Call logged.", "success");
+          }}
+        />
+      ) : null}
+      {emailModalOpen && company ? (
+        <LogEmailModal
+          company={{ id: company.id, name: company.name }}
+          contacts={(company.contacts ?? []) as EmailContactOption[]}
+          users={users}
+          currentUserId={user?.id}
+          onClose={() => setEmailModalOpen(false)}
+          onSaved={async () => {
+            setEmailModalOpen(false);
+            await loadCompany();
+            showToast("Email logged.", "success");
+          }}
+        />
+      ) : null}
+      {composeOpen && company ? (
+        <ComposeEmailModal
+          company={{ id: company.id, name: company.name }}
+          contacts={(company.contacts ?? []) as EmailContactOption[]}
+          onClose={() => setComposeOpen(false)}
+          onOpened={(providerLabel, to) => showToast(`Draft to ${to} opened in ${providerLabel}.`)}
+          onLogged={async () => {
+            setComposeOpen(false);
+            await loadCompany();
+            showToast("Email logged on this account.", "success");
+          }}
+        />
+      ) : null}
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
+      {meetingModalOpen && company ? <MeetingModal meeting={null} users={users} contacts={company.contacts} deals={company.deals} companies={[company]} currentUserId={user?.id} initialCompanyId={company.id} initialCompanyName={company.name} onClose={() => setMeetingModalOpen(false)} onSaved={async () => { setMeetingModalOpen(false); await loadCompany(); }} /> : null}
       {taskModalOpen && company ? (
         <TaskFormModal
           mode="company"
@@ -567,9 +646,10 @@ function CreateNoteModal({ company, users, onClose, onSaved }: { company: Compan
   return <div className="fixed inset-0 z-[110] grid place-items-center bg-[#111827]/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><form className="flex max-h-[92vh] w-full max-w-[850px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onSubmit={submit}><div className="flex items-center justify-between border-b border-[#dbe4ed] px-5 py-4"><h2 className="text-lg font-bold text-[#213343]">Create note</h2><button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#8293a6]">Note title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-normal text-[#213343]" placeholder="Enter a note title" value={title} onChange={(event) => { setTitle(event.target.value); if (!followUpTitle) setFollowUpTitle(event.target.value); }} /></label><label className="text-xs font-semibold text-[#8293a6]">Account<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-3 py-2 text-sm font-normal text-[#213343]" value={company.name} readOnly /></label></div><label className="mt-4 block text-xs font-semibold text-[#8293a6]">Note<div className="mt-1 overflow-hidden rounded-md border border-[#cbd6e2]"><div className="flex flex-wrap gap-1 border-b border-[#dbe4ed] bg-[#f7f9fb] p-2">{[["Paragraph", "heading", "p"], ["B", "bold"], ["I", "italic"], ["U", "underline"], ["S", "strike"], ["€ List", "bullet"], ["1. List", "number"], ["Quote", "heading", "blockquote"], ["Link", "link"]].map(([label, command, value]) => <button key={`${label}-${command}`} type="button" className="rounded px-2 py-1 text-xs font-semibold text-[#213343] hover:bg-white" aria-label={label} onClick={() => applyFormat(command, value)}>{label}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Note content" data-placeholder="Start typing your company notes€¦" className="min-h-40 p-4 text-sm font-normal text-[#213343] outline-none empty:before:text-[#9aaabd] empty:before:content-[attr(data-placeholder)]" onInput={(event) => setBody(event.currentTarget.innerHTML)} /></div></label><p className="mt-2 text-[11px] text-[#8293a6]">Write paragraphs, bullet points, numbered lists, or a mix of formats.</p><div className="mt-5"><div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#213343]">Associated with <span className="rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-2 py-1 text-xs">–§ {company.name}</span><span className="text-xs text-[#007a8a]">+ Link existing activity</span></div><div className="mt-2 flex flex-wrap gap-2">{meetings.map((meeting) => <label className="inline-flex items-center gap-1 rounded-full border border-[#cbd6e2] px-2 py-1 text-xs" key={meeting.id}><input type="checkbox" checked={selected.includes(meeting.id)} onChange={() => setSelected((current) => current.includes(meeting.id) ? current.filter((id) => id !== meeting.id) : [...current, meeting.id])} />{meeting.name}</label>)}</div>{!meetings.length ? <p className="mt-2 text-xs text-[#8293a6]">No existing meetings found for this company.</p> : null}</div><label className="mt-5 flex items-center gap-2 border-t border-[#e7edf3] pt-4 text-sm text-[#213343]"><input type="checkbox" checked={followUp} onChange={(event) => setFollowUp(event.target.checked)} />Create a follow-up activity</label>{followUp ? <div className="mt-3 grid gap-3 rounded-lg bg-[#f7f9fb] p-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#516f90]">Activity type<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpType} onChange={(event) => setFollowUpType(event.target.value)}><option value="TASK">To-do</option><option value="CALL">Call</option><option value="EMAIL">Email</option></select></label><label className="text-xs font-semibold text-[#516f90]">Assigned to<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={ownerId} onChange={(event) => setOwnerId(event.target.value)}><option value="">No owner</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="text-xs font-semibold text-[#516f90] sm:col-span-2">Follow-up title<input className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpTitle || title} onChange={(event) => setFollowUpTitle(event.target.value)} /></label><div className="sm:col-span-2"><p className="text-xs font-semibold text-[#516f90]">Follow-up date and time</p><div className="mt-1 flex flex-wrap gap-2">{presets.map((preset) => <button type="button" key={preset.label} className="rounded border px-2 py-1 text-xs" onClick={() => { const date = new Date(); let added = 0; while (added < preset.days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } setDueAt(date.toISOString().slice(0, 16)); }}>{preset.label} ({businessDate(preset.days)})</button>)}<input className="rounded border px-2 py-1 text-sm" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></div></div></div> : null}{error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}</div><div className="flex justify-end gap-3 border-t border-[#dbe4ed] px-5 py-4"><button type="button" className="rounded-md border border-[#cbd6e2] px-4 py-2 text-sm" onClick={onClose}>Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#007a83] px-5 py-2 text-sm font-semibold text-white">{saving ? "Creating..." : "Create note"}</button></div></form></div>;
 }
 
-function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMeeting, onOpenTask, onOpenNote, onAccountInformationExpandedChange }: { compact: boolean; company: CompanyRecord | null; companies: CompanyRecord[]; users: Array<{ id: string; name: string }>; onRefresh: () => Promise<void>; onOpenMeeting: () => void; onOpenTask: () => void; onOpenNote: () => void; onAccountInformationExpandedChange: (expanded: boolean) => void }) {
+function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMeeting, onOpenCall, onOpenTask, onOpenNote, onAccountInformationExpandedChange }: { compact: boolean; company: CompanyRecord | null; companies: CompanyRecord[]; users: Array<{ id: string; name: string }>; onRefresh: () => Promise<void>; onOpenMeeting: () => void; onOpenCall: () => void; onOpenTask: () => void; onOpenNote: () => void; onAccountInformationExpandedChange: (expanded: boolean) => void }) {
   const companyName = company?.name ?? "Loading account...";
   const website = company?.website?.replace(/^https?:\/\//, "") ?? "No website";
+  const websiteHref = company?.website ? (/^https?:\/\//i.test(company.website) ? company.website : `https://${company.website}`) : null;
   const isSubCompany = Boolean(company?.parentCompany);
   const hierarchyOptions = company?.parentCompany
     ? companies.filter((item) => item.parentCompanyId === company.parentCompany?.id).sort((left, right) => left.name.localeCompare(right.name))
@@ -594,7 +674,7 @@ function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMe
           <div className="flex shrink-0 items-start gap-3 lg:order-3 lg:ml-auto">
             <button className="hidden items-center gap-2 rounded-md border border-[#cbd6e2] px-4 py-2 text-sm font-bold lg:inline-flex">Actions <ChevronDown className="h-4 w-4" /></button>
             <div className="grid grid-cols-6 gap-2 text-center text-[11px]">
-              {[["Note", MessageSquarePlus], ["Email", Mail], ["Call", Phone], ["Task", Target], ["Meeting", CalendarDays], ["More", Ellipsis]].map(([label, Icon]) => <button className="min-w-0 text-center" key={label as string} type="button" onClick={label === "Meeting" ? onOpenMeeting : label === "Task" ? onOpenTask : label === "Note" ? onOpenNote : undefined}><span className="mx-auto grid h-9 w-9 place-items-center rounded-full border border-[#9fb3c8]"><Icon className="h-4 w-4" /></span><span className="mt-1 block truncate">{label as string}</span></button>)}
+              {[["Note", MessageSquarePlus], ["Email", Mail], ["Call", Phone], ["Task", Target], ["Meeting", CalendarDays], ["More", Ellipsis]].map(([label, Icon]) => <button className="min-w-0 text-center" key={label as string} type="button" onClick={label === "Meeting" ? onOpenMeeting : label === "Call" ? onOpenCall : label === "Task" ? onOpenTask : label === "Note" ? onOpenNote : undefined}><span className="mx-auto grid h-9 w-9 place-items-center rounded-full border border-[#9fb3c8]"><Icon className="h-4 w-4" /></span><span className="mt-1 block truncate">{label as string}</span></button>)}
             </div>
           </div>
           <div className="flex min-w-0 items-center gap-3 lg:order-1">
@@ -631,8 +711,7 @@ function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMe
             </div>
           </div>
           <div className={`mt-1 flex items-center gap-2 text-sm font-bold text-[#007a8a] lg:order-2 ${compact ? "hidden" : ""}`}>
-            <span>{website}</span>
-            <ExternalLink className="h-3.5 w-3.5" />
+            {websiteHref ? <a className="inline-flex items-center gap-1 hover:underline" href={websiteHref} target="_blank" rel="noreferrer noopener">{website}<ExternalLink className="h-3.5 w-3.5" /></a> : <><span>{website}</span><ExternalLink className="h-3.5 w-3.5" /></>}
             <Copy className="h-3.5 w-3.5 text-[#516f90]" />
           </div>
           <div className="hidden">
@@ -659,7 +738,22 @@ function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMe
   );
 }
 
-function OverviewWorkspace() {
+function OverviewWorkspace({ company, meetings, notes, tasks, deals, meetingsLoading, meetingsError, dealsLoading, dealsError }: { company: CompanyRecord | null; meetings: Meeting[]; notes: CompanyNote[]; tasks: CompanyTask[]; deals: CompanyDeal[]; meetingsLoading: boolean; meetingsError: string; dealsLoading: boolean; dealsError: string }) {
+  const [filter, setFilter] = useState("All");
+  const events = [
+    ...meetings.map((item) => ({ id: `meeting-${item.id}`, type: "Meeting", title: item.name, date: item.activityAt, detail: item.contact ? `${item.contact.firstName} ${item.contact.lastName ?? ""}` : "Company meeting" })),
+    ...notes.map((item) => ({ id: `note-${item.id}`, type: "Note", title: item.title || "Note", date: item.createdAt, detail: item.body.replace(/<[^>]+>/g, "").slice(0, 140) })),
+    ...tasks.filter((item) => item.dueAt).map((item) => ({ id: `task-${item.id}`, type: "Task", title: item.title, date: item.dueAt || "", detail: item.status || "Task update" })),
+  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
+  const visibleEvents = filter === "All" ? events : events.filter((event) => event.type === filter);
+  const overdue = tasks.filter((task) => task.status !== "COMPLETED" && task.dueAt && new Date(task.dueAt) < new Date());
+  const openDeals = deals.filter((deal) => !["Closed Won", "Closed Lost"].includes(deal.stage || ""));
+  const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+  const summary = (label: string, count: number, href: string) => <div className="flex items-center justify-between border-b border-[#e7edf3] py-3 last:border-0"><span className="text-sm font-semibold text-[#213343]">{label}</span><Link className="text-sm font-semibold text-[#007a8a]" href={href}>{count} · View all</Link></div>;
+  return <section className="space-y-4"><div className="flex items-center gap-2 px-1"><ChevronDown className="h-5 w-5" /><h2 className="text-2xl font-bold text-[#213343]">Overview</h2></div><div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]"><div className="space-y-4"><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Recent activity</h3><p className="mt-1 text-sm text-[#516f90]">Latest company-related updates</p></div><Link className="text-sm font-semibold text-[#007a8a]" href={`/companies/${company?.id}/activities`}>View all activities</Link></div><div className="mt-4 flex flex-wrap gap-2">{["All", "Meeting", "Note", "Task"].map((item) => <button className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${filter === item ? "border-[#007a8a] bg-[#eef6f6] text-[#007a8a]" : "border-[#dbe4ed] text-[#516f90]"}`} key={item} type="button" onClick={() => setFilter(item)}>{item}</button>)}</div>{meetingsLoading ? <p className="py-8 text-center text-sm text-[#516f90]">Loading activity...</p> : meetingsError ? <p className="py-8 text-center text-sm text-[#b42318]">{meetingsError}</p> : visibleEvents.length ? <div className="mt-3 divide-y divide-[#e7edf3]">{visibleEvents.map((event) => <details className="group py-3" key={event.id}><summary className="flex cursor-pointer list-none items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-full bg-[#eef6f6] text-xs font-bold text-[#007a8a]">{event.type[0]}</span><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-[#213343]">{event.title}</span><span className="block text-xs text-[#516f90]">{event.type} · {new Date(event.date).toLocaleString()}</span></span><ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary><p className="ml-11 mt-2 text-sm text-[#516f90]">{event.detail}</p></details>)}</div> : <p className="py-8 text-center text-sm text-[#516f90]">No company activity yet.</p>}</section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Associated records</h3>{summary("Meetings", meetings.length, `/meetings?companyId=${company?.id}`)}{summary("Tasks", tasks.length, `/tasks?companyId=${company?.id}`)}{summary("Contacts", company?.contacts.length ?? 0, `/companies/${company?.id}?tab=Related`)}{summary("Notes", notes.length, `/companies/${company?.id}?tab=Related`)}</section></div><aside className="space-y-4"><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Upcoming & overdue</h3><div className="mt-2">{summary("Overdue tasks", overdue.length, `/tasks?companyId=${company?.id}&status=overdue`)}{summary("Upcoming meetings", meetings.filter((item) => new Date(item.activityAt) >= new Date()).length, `/meetings?companyId=${company?.id}`)}</div></section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-bold">Deals</h3><Link className="text-sm font-semibold text-[#007a8a]" href={`/deals?companyId=${company?.id}`}>View all</Link></div>{dealsLoading ? <p className="py-5 text-sm text-[#516f90]">Loading deals...</p> : dealsError ? <p className="py-5 text-sm text-[#b42318]">{dealsError}</p> : <><p className="mt-3 text-sm text-[#516f90]">{openDeals.length} open deals · {money.format(openDeals.reduce((sum, deal) => sum + Number(deal.amount || 0), 0))}</p><div className="mt-3 space-y-2">{openDeals.slice(0, 4).map((deal) => <Link className="block rounded-lg bg-[#f7f9fb] p-3" href={`/deals?companyId=${company?.id}`} key={deal.id}><p className="font-semibold text-[#007a8a]">{deal.name}</p><p className="mt-1 text-xs text-[#516f90]">{deal.stage || "No stage"} · {deal.closeDate ? new Date(deal.closeDate).toLocaleDateString() : "No close date"}</p></Link>)}</div></>}</section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Record counts</h3>{summary("Emails", 0, `/companies/${company?.id}?tab=Related`)}{summary("Files", 0, `/companies/${company?.id}?tab=Related`)}</section></aside></div></section>;
+}
+
+function LegacyOverviewWorkspace() {
   return (
     <section className="space-y-5">
       <div className="flex items-center gap-2 px-1">
@@ -976,7 +1070,262 @@ function ReactionRow() {
   );
 }
 
-function ActivityWorkspace({ company, meetings, notes, tasks, loading, error, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
+type CompanyActivityEvent = { id: string; actor: { id: string | null; name: string }; actorLabelSnapshot: string; eventType: string; action: string; sourceType: string; sourceId: string | null; sourceLabelSnapshot: string; beforeValues?: Record<string, unknown> | null; afterValues?: Record<string, unknown> | null; changedFields: Array<{ field: string; label: string; previous: unknown; next: unknown }>; source: string; occurredAt: string };
+
+function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setType }: { company: CompanyRecord | null; calls: CompanyCall[]; onOpenCall: () => void; onPhoneCall: () => void; type: string; setType: (value: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [outcomeFilter, setOutcomeFilter] = useState("all");
+  const [directionFilter, setDirectionFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [allCollapsed, setAllCollapsed] = useState(false);
+  const filterRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [filtersOpen]);
+  const term = search.trim().toLowerCase();
+  const visible = calls.filter((call) => {
+    const haystack = `${call.contact?.firstName ?? ""} ${call.contact?.lastName ?? ""} ${call.outcome} ${plainText(call.notes ?? "")}`.toLowerCase();
+    return (!term || haystack.includes(term)) && (outcomeFilter === "all" || call.outcome === outcomeFilter) && (directionFilter === "all" || call.direction === directionFilter);
+  });
+  const activeFilters = (outcomeFilter === "all" ? 0 : 1) + (directionFilter === "all" ? 0 : 1);
+  const isCollapsed = (id: string) => collapsed[id] ?? allCollapsed;
+  const toggleAll = () => { const next = !allCollapsed; setAllCollapsed(next); setCollapsed({}); };
+  const toggleOne = (id: string) => setCollapsed((current) => ({ ...current, [id]: !isCollapsed(id) }));
+  const pill = "inline-flex items-center gap-2 rounded-full border border-[#cbd6e2] bg-white px-5 py-2 text-sm font-semibold text-[#213343] transition hover:border-[#8da4b8] hover:bg-[#f7f9fb]";
+  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
+    <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
+    <div className="rounded-b-xl bg-[#f5f6f7] p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex h-10 w-64 items-center gap-2 rounded-full border border-[#9fb3c8] bg-white px-4">
+          <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
+          <input className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search calls" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4 text-[#516f90]" /></button> : null}
+        </label>
+        <button type="button" className="text-sm font-semibold text-[#213343] hover:text-[#007a8a]" onClick={toggleAll}>{allCollapsed ? "Expand all" : "Collapse all"} <ChevronDown className={`inline h-4 w-4 transition ${allCollapsed ? "-rotate-90" : ""}`} /></button>
+      </div>
+      <div ref={filterRef} className="relative mt-3 flex flex-wrap justify-end gap-3">
+        <button type="button" className={`${pill} ${activeFilters ? "border-[#007a8a] text-[#007a8a]" : ""}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          <SlidersHorizontal className="h-4 w-4" />Filters{activeFilters ? <span className="rounded-full bg-[#007a8a] px-1.5 text-xs font-bold text-white">{activeFilters}</span> : null}
+        </button>
+        <button type="button" onClick={onOpenCall} className={pill}><Plus className="h-4 w-4" />Log a call</button>
+        <button type="button" onClick={onPhoneCall} className={pill}><Phone className="h-4 w-4" />Make a phone call</button>
+        {filtersOpen ? <div className="absolute right-0 top-12 z-20 w-72 rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-lg">
+          <label className="block text-xs font-semibold text-[#516f90]">Call outcome
+            <select className="mt-1 w-full rounded-md border border-[#cbd6e2] px-2 py-2 text-sm text-[#213343]" value={outcomeFilter} onChange={(event) => setOutcomeFilter(event.target.value)}>
+              <option value="all">All outcomes</option>
+              {callOutcomes.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="mt-3 block text-xs font-semibold text-[#516f90]">Call direction
+            <select className="mt-1 w-full rounded-md border border-[#cbd6e2] px-2 py-2 text-sm text-[#213343]" value={directionFilter} onChange={(event) => setDirectionFilter(event.target.value)}>
+              <option value="all">All directions</option>
+              <option value="OUTBOUND">Outbound</option>
+              <option value="INBOUND">Inbound</option>
+            </select>
+          </label>
+          <div className="mt-4 flex justify-between">
+            <button type="button" className="text-sm font-semibold text-[#516f90]" onClick={() => { setOutcomeFilter("all"); setDirectionFilter("all"); }}>Clear</button>
+            <button type="button" className="rounded-md bg-[#005b5d] px-4 py-2 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Done</button>
+          </div>
+        </div> : null}
+      </div>
+      {calls.length ? <p className="mt-4 text-sm text-[#516f90]">Showing {visible.length} of {calls.length} {calls.length === 1 ? "call" : "calls"}</p> : null}
+      {visible.length ? <div className="mt-3 space-y-3">{visible.map((call) => {
+        const collapsedCard = isCollapsed(call.id);
+        const inbound = call.direction === "INBOUND";
+        return <article className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm" key={call.id}>
+          <button type="button" className="flex w-full items-start gap-3 p-4 text-left" onClick={() => toggleOne(call.id)} aria-expanded={!collapsedCard}>
+            <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${inbound ? "bg-[#eaf3ff] text-[#1565c0]" : "bg-[#eef6f6] text-[#007a8a]"}`}>{inbound ? <PhoneIncoming className="h-4 w-4" /> : <PhoneOutgoing className="h-4 w-4" />}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold text-[#213343]">{call.contact ? `Call with ${call.contact.firstName} ${call.contact.lastName ?? ""}`.trim() : `Call with ${company?.name ?? "this account"}`}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#516f90]">
+                <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{call.outcome}</span>
+                <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{inbound ? "Inbound" : "Outbound"}</span>
+                <span>{new Date(call.activityAt).toLocaleString()}</span>
+              </span>
+            </span>
+            <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#516f90] transition ${collapsedCard ? "-rotate-90" : ""}`} />
+          </button>
+          {!collapsedCard ? <div className="border-t border-[#e7edf3] px-4 py-3">
+            {call.contact?.email ? <p className="text-xs text-[#516f90]">{call.contact.email}</p> : null}
+            {plainText(call.notes ?? "") ? <div className="prose prose-sm mt-2 max-w-none break-words text-sm text-[#213343]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(call.notes ?? "") }} /> : <p className="mt-2 text-sm italic text-[#8293a6]">No call notes were recorded.</p>}
+          </div> : null}
+        </article>;
+      })}</div> : <div className="py-14 text-center">
+        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-[#fff1ec] text-[#ff5c35]"><Phone className="h-8 w-8" /></div>
+        <p className="mt-5 text-lg font-semibold text-[#343a40]">{calls.length ? "No calls match these filters." : "No calls logged yet."}</p>
+        <p className="mt-1 text-sm text-[#516f90]">{calls.length ? "Try clearing the search or filters." : `Log your first call with ${company?.name ?? "this account"} to build its call history.`}</p>
+        {calls.length ? null : <button type="button" className="mt-5 rounded-full bg-[#005b5d] px-6 py-3 text-sm font-bold text-white" onClick={onOpenCall}>Log a call</button>}
+      </div>}
+    </div>
+  </section>;
+}
+
+function threadKey(subject: string) {
+  return subject.replace(/^(\s*(re|fwd|fw)\s*:\s*)+/i, "").trim().toLowerCase();
+}
+
+function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type, setType }: { company: CompanyRecord | null; emails: CompanyEmail[]; onOpenEmail: () => void; onComposeEmail: () => void; type: string; setType: (value: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [directionFilter, setDirectionFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [threaded, setThreaded] = useState(true);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [allCollapsed, setAllCollapsed] = useState(true);
+  const filterRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [filtersOpen]);
+  const term = search.trim().toLowerCase();
+  const visible = emails.filter((email) => {
+    const haystack = `${email.subject} ${email.contact?.firstName ?? ""} ${email.contact?.lastName ?? ""} ${email.toAddress ?? ""} ${email.status} ${plainText(email.body ?? "")}`.toLowerCase();
+    return (!term || haystack.includes(term)) && (statusFilter === "all" || email.status === statusFilter) && (directionFilter === "all" || email.direction === directionFilter);
+  });
+  const threads = threaded
+    ? Object.values(visible.reduce((groups, email) => {
+        const key = threadKey(email.subject) || email.id;
+        (groups[key] ??= []).push(email);
+        return groups;
+      }, {} as Record<string, CompanyEmail[]>)).sort((left, right) => new Date(right[0].activityAt).getTime() - new Date(left[0].activityAt).getTime())
+    : visible.map((email) => [email]);
+  const activeFilters = (statusFilter === "all" ? 0 : 1) + (directionFilter === "all" ? 0 : 1);
+  const isCollapsed = (id: string) => collapsed[id] ?? allCollapsed;
+  const toggleAll = () => { const next = !allCollapsed; setAllCollapsed(next); setCollapsed({}); };
+  const toggleOne = (id: string) => setCollapsed((current) => ({ ...current, [id]: !isCollapsed(id) }));
+  const pill = "inline-flex items-center gap-2 rounded-full border border-[#cbd6e2] bg-white px-5 py-2 text-sm font-semibold text-[#213343] transition hover:border-[#8da4b8] hover:bg-[#f7f9fb]";
+  const statusTone = (status: string) => status === "Bounced" ? "bg-[#ffebee] text-[#c62828]" : status === "Replied" ? "bg-[#e8f5e9] text-[#2e7d32]" : status === "Scheduled" ? "bg-[#fff3e0] text-[#e65100]" : "bg-[#eef3f8] text-[#516f90]";
+  const party = (email: CompanyEmail) => email.contact ? `${email.contact.firstName} ${email.contact.lastName ?? ""}`.trim() : email.toAddress || company?.name || "this account";
+  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
+    <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
+    <div className="rounded-b-xl bg-[#f5f6f7] p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex h-10 w-64 items-center gap-2 rounded-full border border-[#9fb3c8] bg-white px-4">
+          <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
+          <input className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4 text-[#516f90]" /></button> : null}
+        </label>
+        <button type="button" className="text-sm font-semibold text-[#213343] hover:text-[#007a8a]" onClick={toggleAll}>{allCollapsed ? "Expand all" : "Collapse all"} <ChevronDown className={`inline h-4 w-4 transition ${allCollapsed ? "-rotate-90" : ""}`} /></button>
+      </div>
+      <div ref={filterRef} className="relative mt-3 flex flex-wrap items-center justify-end gap-3">
+        <button type="button" className={`${pill} ${activeFilters ? "border-[#007a8a] text-[#007a8a]" : ""}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          <SlidersHorizontal className="h-4 w-4" />Filters{activeFilters ? <span className="rounded-full bg-[#007a8a] px-1.5 text-xs font-bold text-white">{activeFilters}</span> : null}
+        </button>
+        <button type="button" className={`${pill} ${threaded ? "border-[#007a8a] text-[#007a8a]" : ""}`} aria-pressed={threaded} onClick={() => setThreaded((on) => !on)}><Reply className="h-4 w-4" />Thread email replies</button>
+        <button type="button" onClick={onOpenEmail} className={pill}><MailPlus className="h-4 w-4" />Log an email</button>
+        <button type="button" onClick={onComposeEmail} className={pill}><Send className="h-4 w-4" />Create an email</button>
+        {filtersOpen ? <div className="absolute right-0 top-12 z-20 w-72 rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-lg">
+          <label className="block text-xs font-semibold text-[#516f90]">Email status
+            <select className="mt-1 w-full rounded-md border border-[#cbd6e2] px-2 py-2 text-sm text-[#213343]" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All statuses</option>
+              {emailStatuses.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="mt-3 block text-xs font-semibold text-[#516f90]">Direction
+            <select className="mt-1 w-full rounded-md border border-[#cbd6e2] px-2 py-2 text-sm text-[#213343]" value={directionFilter} onChange={(event) => setDirectionFilter(event.target.value)}>
+              <option value="all">All directions</option>
+              <option value="OUTBOUND">Sent by us</option>
+              <option value="INBOUND">Received</option>
+            </select>
+          </label>
+          <div className="mt-4 flex justify-between">
+            <button type="button" className="text-sm font-semibold text-[#516f90]" onClick={() => { setStatusFilter("all"); setDirectionFilter("all"); }}>Clear</button>
+            <button type="button" className="rounded-md bg-[#005b5d] px-4 py-2 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Done</button>
+          </div>
+        </div> : null}
+      </div>
+      {emails.length ? <p className="mt-4 text-sm text-[#516f90]">Showing {visible.length} of {emails.length} {emails.length === 1 ? "email" : "emails"}{threaded && threads.length !== visible.length ? ` in ${threads.length} ${threads.length === 1 ? "thread" : "threads"}` : ""}</p> : null}
+      {threads.length ? <div className="mt-3 space-y-3">{threads.map((thread) => {
+        const latest = thread[0];
+        const cardId = threaded ? threadKey(latest.subject) || latest.id : latest.id;
+        const collapsedCard = isCollapsed(cardId);
+        const inbound = latest.direction === "INBOUND";
+        return <article className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm" key={cardId}>
+          <button type="button" className="flex w-full items-start gap-3 p-4 text-left" onClick={() => toggleOne(cardId)} aria-expanded={!collapsedCard}>
+            <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${inbound ? "bg-[#eaf3ff] text-[#1565c0]" : "bg-[#eef6f6] text-[#007a8a]"}`}>{inbound ? <MailOpen className="h-4 w-4" /> : <Send className="h-4 w-4" />}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold text-[#213343]">{latest.subject}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#516f90]">
+                <span className={`rounded-full px-2 py-1 font-semibold ${statusTone(latest.status)}`}>{latest.status}</span>
+                <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{inbound ? `From ${party(latest)}` : `To ${party(latest)}`}</span>
+                {thread.length > 1 ? <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{thread.length} messages</span> : null}
+                <span>{new Date(latest.activityAt).toLocaleString()}</span>
+              </span>
+            </span>
+            <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#516f90] transition ${collapsedCard ? "-rotate-90" : ""}`} />
+          </button>
+          {!collapsedCard ? <div className="border-t border-[#e7edf3]">{thread.map((email, index) => <div className={`px-4 py-3 ${index ? "border-t border-[#f1f5f9]" : ""}`} key={email.id}>
+            <p className="text-xs text-[#516f90]">{email.direction === "INBOUND" ? "Received from" : "Sent to"} {email.contact?.email || email.toAddress || party(email)} · {new Date(email.activityAt).toLocaleString()}</p>
+            {thread.length > 1 ? <p className="mt-1 text-sm font-semibold text-[#213343]">{email.subject}</p> : null}
+            {plainText(email.body ?? "") ? <div className="prose prose-sm mt-2 max-w-none break-words text-sm text-[#213343]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(email.body ?? "") }} /> : <p className="mt-2 text-sm italic text-[#8293a6]">No email body was recorded.</p>}
+          </div>)}</div> : null}
+        </article>;
+      })}</div> : <div className="py-14 text-center">
+        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-[#fff1ec] text-[#ff5c35]"><Mail className="h-8 w-8" /></div>
+        <p className="mt-5 text-lg font-semibold text-[#343a40]">{emails.length ? "No emails match these filters." : "No emails logged yet."}</p>
+        <p className="mt-1 text-sm text-[#516f90]">{emails.length ? "Try clearing the search or filters." : `Log an email you already sent, or write a new one to ${company?.name ?? "this account"}.`}</p>
+        {emails.length ? null : <div className="mt-5 flex flex-wrap justify-center gap-3">
+          <button type="button" className="rounded-full border border-[#cbd6e2] bg-white px-6 py-3 text-sm font-bold text-[#213343]" onClick={onOpenEmail}>Log an email</button>
+          <button type="button" className="rounded-full bg-[#005b5d] px-6 py-3 text-sm font-bold text-white" onClick={onComposeEmail}>Create an email</button>
+        </div>}
+      </div>}
+    </div>
+  </section>;
+}
+
+function ActivityCategoryBar({ type, setType }: { type: string; setType: (value: string) => void }) {
+  const tabs = [["All activities", "all"], ["Notes", "NOTE"], ["Emails", "EMAIL"], ["Calls", "CALL"], ["Tasks", "TASK"], ["Meetings", "MEETING"]] as const;
+  return <div className="flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{tabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div>;
+}
+
+function ActivityWorkspace({ company, meetings, calls, emails, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onCreateTask, onEditTask, tasks, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
+  const [events, setEvents] = useState<CompanyActivityEvent[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventError, setEventError] = useState("");
+  const [search, setSearch] = useState("");
+  const [type, setType] = useState("all");
+  const [source, setSource] = useState("all");
+  const loadEvents = async (reset = false) => {
+    if (!company || loadingEvents) return;
+    setLoadingEvents(true); setEventError("");
+    try {
+      const params = new URLSearchParams({ limit: "25", type, source });
+      if (search.trim()) params.set("search", search.trim());
+      if (!reset && cursor) params.set("cursor", cursor);
+      const response = await fetch(`${API_URL}/companies/${encodeURIComponent(company.id)}/activity-events?${params}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Unable to load activity history");
+      const payload = await response.json() as { items: CompanyActivityEvent[]; nextCursor: string | null; hasMore: boolean };
+      setEvents((current) => reset ? payload.items : [...current, ...payload.items]); setCursor(payload.nextCursor); setHasMore(payload.hasMore);
+    } catch (error) { setEventError(error instanceof Error ? error.message : "Unable to load activity history"); } finally { setLoadingEvents(false); }
+  };
+  useEffect(() => { setCursor(null); void loadEvents(true); }, [company?.id, type, source]);
+  useEffect(() => { if (!company) return; const timer = window.setInterval(() => void loadEvents(true), 30000); return () => window.clearInterval(timer); }, [company?.id, type, source, search, cursor]);
+  if (type === "EMAIL") return <EmailsActivityView company={company} emails={emails} onOpenEmail={onOpenEmail} onComposeEmail={onComposeEmail} type={type} setType={setType} />;
+  if (type === "CALL") return <CallsActivityView company={company} calls={calls} onOpenCall={onOpenCall} onPhoneCall={onPhoneCall} type={type} setType={setType} />;
+  if (type === "TASK") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="px-4"><TaskActivityList company={company} tasks={tasks} onCreateTask={onCreateTask} onEditTask={onEditTask} onTaskChange={onTaskChange} /></div></section>;
+  if (type === "MEETING") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="p-4"><div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-bold text-[#213343]">Meetings</h3><div className="flex items-center gap-3"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{meetings.length}</span><button className="rounded-md bg-[#ff5c35] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={onOpenMeeting}>Add meeting</button></div></div>{meetings.length ? <div className="space-y-3">{meetings.map((meeting) => <TimelineCard key={meeting.id} title={meeting.name} date={new Date(meeting.activityAt).toLocaleString()} body={[meeting.type, meeting.location].filter(Boolean).join(" · ") || "Account meeting"} outcome={meeting.outcome} />)}</div> : <p className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No meetings linked to this company yet.</p>}</div></section>;
+  const format = (value: unknown) => value == null || value === "" ? "Not set" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  const labels: Record<string, string> = { COMPANY: "company", DEAL: "deal", CONTACT: "contact", TASK: "task", MEETING: "meeting", NOTE: "note", FILE: "file", ASSOCIATION: "association" };
+  const summary = (event: CompanyActivityEvent) => { const values = event.afterValues ?? {}; const fields = event.changedFields ?? []; if (fields.length === 1) return `${fields[0].label}: ${format(fields[0].previous)} → ${format(fields[0].next)}`; if (fields.length > 1) return `${fields.length} fields changed`; if (event.action === "created") return Object.entries(values).slice(0, 3).map(([key, value]) => `${key}: ${format(value)}`).join(" · "); return "Details available"; };
+  const icon = (event: CompanyActivityEvent) => event.eventType === "TASK" ? <Target className="h-4 w-4" /> : event.eventType === "DEAL" ? <BriefcaseBusiness className="h-4 w-4" /> : event.eventType === "MEETING" ? <CalendarDays className="h-4 w-4" /> : event.eventType === "NOTE" ? <MessageSquarePlus className="h-4 w-4" /> : event.eventType === "CONTACT" ? <UsersRound className="h-4 w-4" /> : <Building2 className="h-4 w-4" />;
+  const activityTabs = [["All activities", "all"], ["Notes", "NOTE"], ["Emails", "EMAIL"], ["Calls", "CALL"], ["Tasks", "TASK"], ["Meetings", "MEETING"]] as const;
+  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><button className="text-sm font-semibold text-[#007a8a]" type="button" onClick={() => void loadEvents(true)}>Refresh</button></div><div className="mt-4 flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{activityTabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[minmax(0,1fr)_150px_150px_auto]"><input className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" placeholder="Search activity" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { setCursor(null); void loadEvents(true); } }} /><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={type} onChange={(event) => setType(event.target.value)}><option value="all">All activity</option><option value="COMPANY">Company</option><option value="DEAL">Deals</option><option value="CONTACT">Contacts</option><option value="TASK">Tasks</option><option value="MEETING">Meetings</option><option value="CALL">Calls</option><option value="EMAIL">Emails</option><option value="NOTE">Notes</option><option value="FILE">Files</option><option value="ASSOCIATION">Associations</option></select><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All sources</option><option value="USER_ACTION">User action</option><option value="IMPORT">Import</option><option value="AUTOMATION">Automation</option><option value="INTEGRATION">Integration</option><option value="SYSTEM">System</option></select><button className="rounded-md border px-3 py-2 text-sm" type="button" onClick={() => { setSearch(""); setType("all"); setSource("all"); }}>Clear</button></div></div><div className="p-4">{eventError ? <div className="rounded-md bg-red-50 p-4 text-sm text-red-700">{eventError}<button className="ml-3 font-semibold underline" type="button" onClick={() => void loadEvents(true)}>Retry</button></div> : null}{loadingEvents && !events.length ? <p className="py-8 text-center text-sm text-[#516f90]">Loading activity...</p> : events.length ? <div className="divide-y divide-[#e7edf3]">{events.map((event) => <details className="group py-4" key={event.id}><summary className="flex cursor-pointer list-none gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#eef6f6] text-xs font-bold text-[#007a8a]">{icon(event)}</span><span className="min-w-0 flex-1"><span className="block font-semibold text-[#213343]">{event.actor?.name || event.actorLabelSnapshot} {event.action} {labels[event.sourceType] ?? event.sourceType.toLowerCase()} {event.sourceId && (event.sourceType === "CONTACT" || event.sourceType === "COMPANY") ? <Link className="text-[#007a8a] underline-offset-2 hover:underline" href={event.sourceType === "CONTACT" ? `/contacts/${event.sourceId}` : `/companies/${event.sourceId}`} onClick={(linkEvent) => linkEvent.stopPropagation()}>“{event.sourceLabelSnapshot}”</Link> : <span className="text-[#007a8a]">“{event.sourceLabelSnapshot}”</span>}</span><span className="block truncate text-sm text-[#516f90]">{summary(event)}</span><span className="block text-xs text-[#516f90]">{new Date(event.occurredAt).toLocaleString()}</span></span><ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>{event.action === "created" && event.afterValues ? <div className="ml-11 mt-3 grid gap-2 rounded-md bg-[#f7f9fb] p-3 text-sm sm:grid-cols-2">{Object.entries(event.afterValues).map(([key, value]) => <div key={key}><span className="text-xs text-[#516f90]">{key}</span><p className="break-words font-semibold">{format(value)}</p></div>)}</div> : null}{event.changedFields?.length ? <div className="ml-11 mt-3 overflow-x-auto rounded-md border border-[#e7edf3]"><table className="w-full text-left text-xs"><thead className="bg-[#f7f9fb] text-[#516f90]"><tr><th className="px-3 py-2">Field</th><th className="px-3 py-2">Previous</th><th className="px-3 py-2">New</th></tr></thead><tbody>{event.changedFields.map((field) => <tr className="border-t border-[#e7edf3]" key={field.field}><td className="px-3 py-2 font-semibold">{field.label}</td><td className="px-3 py-2">{format(field.previous)}</td><td className="px-3 py-2">{format(field.next)}</td></tr>)}</tbody></table></div> : null}</details>)}</div> : <p className="py-8 text-center text-sm text-[#516f90]">No activity recorded for this company.</p>}{hasMore ? <button className="mt-4 w-full rounded-md border px-4 py-2 text-sm font-semibold" type="button" disabled={loadingEvents} onClick={() => void loadEvents(false)}>{loadingEvents ? "Loading..." : "Load more"}</button> : null}</div></section>;
+}
+
+function LegacyActivityWorkspace({ company, meetings, notes, tasks, loading, error, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [activeActivityTab, setActiveActivityTab] = useState("All activities");
   const meetingTabActive = activeActivityTab === "Meetings";
   const taskTabActive = activeActivityTab === "Tasks";
@@ -1109,6 +1458,10 @@ function TaskActivityList({ company, tasks, onCreateTask, onEditTask, onTaskChan
   const toggle = async (task: CompanyTask) => { await updateStatus(task, statusOf(task) === "COMPLETED" ? "TODO" : "COMPLETED"); };
   const priorityStyle = (priority?: string | null) => ({ LOW: "bg-[#2563eb] text-white", MEDIUM: "bg-[#d97706] text-white", HIGH: "bg-[#ea580c] text-white", URGENT: "bg-[#dc2626] text-white" }[priority || ""] || "bg-[#64748b] text-white");
   return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div><div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => { const isDone = statusOf(task) === "COMPLETED"; return <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${isDone ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button,select")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={isDone} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${isDone ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${isDone ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><StatusDropdown value={statusOf(task)} disabled={savingId === task.id} onChange={(value) => void updateStatus(task, value)} /><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>; }) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
+}
+
+function plainText(value: string) {
+  return value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function sanitizeTaskNotes(value: string) {

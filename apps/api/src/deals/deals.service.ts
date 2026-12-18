@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { CompanyActivityService } from '../company-activity/company-activity.service';
 import {
   AccessUser,
   canAccessOwner,
@@ -22,7 +23,7 @@ export class DealsService {
   private readonly cacheTtlMs = 10_000;
   private cacheRevision = 0;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly companyActivity: CompanyActivityService) {}
 
   list(query: Record<string, string>, user: AccessUser) {
     if (query.scope !== undefined && query.scope !== 'all' && query.scope !== 'mine') throw new BadRequestException('Invalid deal scope');
@@ -152,7 +153,6 @@ export class DealsService {
         closeDate: true,
         dealType: true,
         priority: true,
-        ownerId: true,
         probability: true,
         expectedCloseDate: true,
         productCategory: true,
@@ -256,6 +256,12 @@ export class DealsService {
       })) as any,
       include: { owner: true, contact: true, company: true },
     });
+    if (result.companyId) await this.companyActivity.record(this.prisma, {
+      companyId: result.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub,
+      eventType: 'DEAL', action: 'created', sourceType: 'DEAL', sourceId: result.id,
+      sourceLabel: result.name, afterValues: { name: result.name, pipeline: result.pipeline, stage: result.stage, amount: result.amount, closeDate: result.closeDate, ownerId: result.ownerId },
+      dedupeKey: `deal:${result.id}:created`
+    });
     this.invalidateCache();
     return result;
   }
@@ -264,7 +270,16 @@ export class DealsService {
     const existing = await this.prisma.deal.findUnique({
       where: { id },
       select: {
+        id: true,
+        name: true,
+        pipeline: true,
+        stage: true,
+        amount: true,
+        closeDate: true,
+        expectedCloseDate: true,
         ownerId: true,
+        companyId: true,
+        priority: true,
         company: { select: { ownerId: true } },
       },
     });
@@ -285,6 +300,11 @@ export class DealsService {
       data: (await this.data(body, true)) as any,
       include: { owner: true, contact: true, company: true },
     });
+    if (result.companyId) {
+      const fields = ['name', 'pipeline', 'stage', 'amount', 'closeDate', 'expectedCloseDate', 'ownerId', 'priority', 'companyId'] as const;
+      const changedFields = fields.filter((field) => String(existing[field] ?? '') !== String(result[field] ?? '')).map((field) => ({ field, label: field, previous: existing[field], next: result[field] }));
+      if (changedFields.length) await this.companyActivity.record(this.prisma, { companyId: result.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: 'DEAL', action: 'updated', sourceType: 'DEAL', sourceId: result.id, sourceLabel: result.name, beforeValues: Object.fromEntries(changedFields.map((item) => [item.field, item.previous])), afterValues: Object.fromEntries(changedFields.map((item) => [item.field, item.next])), changedFields, dedupeKey: `deal:${result.id}:updated:${result.updatedAt.toISOString()}` });
+    }
     this.invalidateCache();
     return result;
   }
@@ -292,11 +312,12 @@ export class DealsService {
   async remove(id: string, user: AccessUser) {
     const existing = await this.prisma.deal.findUnique({
       where: { id },
-      select: { ownerId: true },
+      select: { ownerId: true, companyId: true, name: true },
     });
     if (!existing || !canAccessOwner(user, existing.ownerId))
       throw new NotFoundException('Deal not found');
     const result = await this.prisma.deal.delete({ where: { id } });
+    if (existing.companyId) await this.companyActivity.record(this.prisma, { companyId: existing.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: 'DEAL', action: 'deleted', sourceType: 'DEAL', sourceId: id, sourceLabel: existing.name, beforeValues: { name: existing.name }, dedupeKey: `deal:${id}:deleted:${Date.now()}` });
     this.invalidateCache();
     return result;
   }

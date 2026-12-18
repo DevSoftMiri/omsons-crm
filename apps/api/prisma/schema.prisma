@@ -39,6 +39,9 @@ model User {
   accountBoardColumns AccountBoardColumn[]
   accountBoardPlacements AccountBoardPlacement[]
   visits           Visit[]
+  calls            Call[]
+  emails           Email[]
+  companyActivityEvents CompanyActivityEvent[]
 
   @@index([email])
   @@index([isActive])
@@ -150,8 +153,11 @@ model Company {
   followUps                  FollowUp[]
   leads                      Lead[]
   meetings                   Meeting[]
+  calls                      Call[]
+  emails                     Email[]
   notes                      Note[]
   tasks                      Task[]
+  activityEvents             CompanyActivityEvent[]
 
   @@index([name])
   @@index([city, state])
@@ -203,6 +209,8 @@ model Contact {
   deals                Deal[]
   leads                Lead[]
   meetings             Meeting[]
+  calls                Call[]
+  emails               Email[]
   notes                Note[]
   tasks                Task[]
 
@@ -386,6 +394,54 @@ model Meeting {
   @@index([companyId])
 }
 
+model Call {
+  id          String   @id @default(cuid())
+  companyId   String
+  contactId   String?
+  actorId     String?
+  outcome     String
+  direction   String
+  activityAt DateTime
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  contact     Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, activityAt])
+  @@index([contactId, activityAt])
+  @@index([actorId, activityAt])
+  @@index([outcome])
+  @@index([direction])
+}
+
+model Email {
+  id          String   @id @default(cuid())
+  companyId   String
+  contactId   String?
+  actorId     String?
+  subject     String
+  direction   String
+  status      String
+  activityAt  DateTime
+  toAddress   String?
+  body        String?
+  threadId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  contact     Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, activityAt])
+  @@index([contactId, activityAt])
+  @@index([actorId, activityAt])
+  @@index([status])
+  @@index([direction])
+  @@index([threadId])
+}
+
 model MeetingReminder {
   id         String   @id @default(cuid())
   meetingId  String
@@ -549,6 +605,35 @@ model AuditLog {
   @@index([actorId])
   @@index([entity, entityId])
   @@index([createdAt])
+}
+
+model CompanyActivityEvent {
+  id                String   @id @default(cuid())
+  companyId         String
+  actorId           String?
+  actorType         String   @default("USER")
+  actorLabelSnapshot String
+  eventType         String
+  action            String
+  sourceType        String
+  sourceId          String?
+  sourceLabelSnapshot String
+  beforeValues      Json?
+  afterValues       Json?
+  changedFields     Json   @default("[]")
+  source            String @default("USER_ACTION")
+  dedupeKey         String
+  correlationId     String?
+  occurredAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+  company           Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  actor             User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, dedupeKey])
+  @@index([companyId, occurredAt, id])
+  @@index([companyId, eventType, occurredAt, id])
+  @@index([companyId, source, occurredAt, id])
+  @@index([actorId, occurredAt])
 }
 
 model Integration {

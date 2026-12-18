@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, isAdmin, visibleOwnerIds } from "../common/access-scope";
+import { CompanyActivityService } from "../company-activity/company-activity.service";
 
 @Injectable()
 export class NotesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly companyActivity: CompanyActivityService) {}
 
   private readonly include = {
     author: { select: { id: true, name: true } },
@@ -46,6 +47,15 @@ export class NotesService {
         await tx.followUp.create({ data: { title: String(followUp.title || note.title), type: String(followUp.type || "TASK"), dueAt: new Date(followUp.dueAt), ownerId: followUp.ownerId || null, companyId, noteId: note.id } });
       }
       return tx.note.findUnique({ where: { id: note.id }, include: this.include });
+    }).then(async (note) => {
+      if (note) await this.companyActivity.record(this.prisma, {
+        companyId, actorId: user.sub, actorLabel: user.email ?? user.sub,
+        eventType: "NOTE", action: "created", sourceType: "NOTE", sourceId: note.id,
+        sourceLabel: note.title ?? "Note",
+        afterValues: { body: note.body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 280) },
+        dedupeKey: `note:${note.id}:created`
+      });
+      return note;
     });
   }
 }
