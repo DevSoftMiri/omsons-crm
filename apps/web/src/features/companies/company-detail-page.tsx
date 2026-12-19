@@ -62,6 +62,10 @@ const leadStatuses = [
   ["Proposal", "bg-[#fff3e0] text-[#e65100]"], ["Won", "bg-[#dff7e8] text-[#087443]"], ["Lost", "bg-[#ffebee] text-[#c62828]"]
 ] as const;
 type CompanyContact = { id: string; firstName: string; lastName?: string | null; email?: string | null; phone?: string | null; title?: string | null; department?: string | null; roleInPurchase?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; owner?: { name: string } | null; company?: { id: string; name: string } | null };
+const contactDisplayName = (contact: { firstName?: string | null; lastName?: string | null }) =>
+  `${contact.firstName ?? ""} ${contact.lastName ?? ""}`.trim() || "Unnamed contact";
+const contactInitials = (contact: { firstName?: string | null; lastName?: string | null }) =>
+  `${contact.firstName?.[0] ?? ""}${contact.lastName?.[0] ?? ""}`.toUpperCase() || "?";
 const repairContactText = (value?: string | null) => {
   if (!value || !/[ÃÂâ€]/.test(value)) return value;
   try {
@@ -120,7 +124,27 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
   const [meetingsLoading, setMeetingsLoading] = useState(false);
   const [meetingsError, setMeetingsError] = useState("");
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [overview, setOverview] = useState<CompanyOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState("");
+  const [activityFilter, setActivityFilter] = useState("all");
   const showToast = (text: string, tone: ToastMessage["tone"] = "info") => setToast({ id: Date.now(), text, tone });
+  // One request backs every Overview panel, so a refresh never fans out into per-record calls.
+  const loadOverview = async (id: string) => {
+    setOverviewLoading(true);
+    setOverviewError("");
+    try {
+      const response = await fetch(`${API_URL}/companies/${encodeURIComponent(id)}/overview`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
+      if (!response.ok) throw new Error("Unable to load the account overview");
+      setOverview(await response.json() as CompanyOverview);
+    } catch (caught) {
+      setOverviewError(caught instanceof Error ? caught.message : "Unable to load the account overview");
+    } finally {
+      setOverviewLoading(false);
+    }
+  };
+  const [overviewToken, setOverviewToken] = useState(0);
+  const openActivities = (filter = "all") => { setActivityFilter(filter); setActiveTab("Activities"); };
   const loadCompany = async () => {
     setMeetingsLoading(true);
     setMeetingsError("");
@@ -133,9 +157,9 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
       setCompanies(records);
       const normalized = companyId.toLowerCase().replace(/-/g, " ");
       const match = records.find((record) => record.id === companyId || record.name.toLowerCase() === normalized || record.name.toLowerCase().replace(/\s+/g, "-") === companyId.toLowerCase());
-      if (match) detail = await fetch(`${API_URL}/companies/${match.id}`, { cache: "no-store" });
+      if (match) detail = await fetch(`${API_URL}/companies/${match.id}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
       if (!detail.ok && match) {
-        setCompany(match as CompanyRecord);
+        setCompany({ ...match, contacts: [], deals: [] } as CompanyRecord);
         detail = new Response(JSON.stringify(match), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       if (!detail.ok) throw new Error("Account not found in the production database");
@@ -145,7 +169,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     const resolvedCompanyId = String(loaded.id ?? companyId);
     const nestedDeals = Array.isArray(loaded.deals) ? loaded.deals : [];
     const safeName = typeof loaded.name === "string" && loaded.name.trim() ? loaded.name.trim() : `Account ${loaded.accountNumber ?? resolvedCompanyId.slice(-6)}`;
-    setCompany({ ...loaded, contacts: Array.isArray(loaded.contacts) ? loaded.contacts : [], deals: nestedDeals, regions: Array.isArray(loaded.regions) ? loaded.regions : [], subCompanies: Array.isArray(loaded.subCompanies) ? loaded.subCompanies : [], id: resolvedCompanyId, name: safeName, parentCompanyId: loaded.parentCompanyId ?? null } as CompanyRecord);
+    setCompany({ ...loaded, contacts: Array.isArray(loaded.contacts) ? loaded.contacts.filter((contact) => contact && typeof contact.id === "string") : [], deals: nestedDeals, regions: Array.isArray(loaded.regions) ? loaded.regions : [], subCompanies: Array.isArray(loaded.subCompanies) ? loaded.subCompanies : [], id: resolvedCompanyId, name: safeName, parentCompanyId: loaded.parentCompanyId ?? null } as CompanyRecord);
     if (activeTab !== "Activities") {
       setDealsLoading(false);
       setMeetingsLoading(false);
@@ -155,19 +179,19 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     setDealsError("");
     const linkedCompanyId = encodeURIComponent(resolvedCompanyId);
     const [tasksResult, dealsResult, meetingsResult, notesResult, callsResult, emailsResult] = await Promise.allSettled([
-      fetch(`${API_URL}/tasks?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyTask[] : []),
-      fetch(`${API_URL}/deals?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => {
+      fetch(`${API_URL}/tasks?companyId=${linkedCompanyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyTask[] : []),
+      fetch(`${API_URL}/deals?companyId=${linkedCompanyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => {
         if (!response.ok) throw new Error("Unable to load company deals");
         const payload = await response.json() as unknown;
         return Array.isArray(payload) ? payload as CompanyDeal[] : Array.isArray((payload as { data?: unknown })?.data) ? (payload as { data: CompanyDeal[] }).data : [];
       }),
-      fetch(`${API_URL}/meetings?companyId=${linkedCompanyId}&page=1&limit=100&sortBy=activityAt&sortOrder=desc`, { cache: "no-store" }).then(async (response) => {
+      fetch(`${API_URL}/meetings?companyId=${linkedCompanyId}&page=1&limit=100&sortBy=activityAt&sortOrder=desc`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => {
         if (!response.ok) throw new Error("Unable to load company meetings");
         return response.json() as Promise<{ data?: Meeting[]; limit?: number; total?: number }>;
       }),
-      fetch(`${API_URL}/notes?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? (await response.json() as { data?: CompanyNote[] }).data ?? [] : []),
-      fetch(`${API_URL}/calls?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyCall[] : []),
-      fetch(`${API_URL}/emails?companyId=${linkedCompanyId}`, { cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyEmail[] : []),
+      fetch(`${API_URL}/notes?companyId=${linkedCompanyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => response.ok ? (await response.json() as { data?: CompanyNote[] }).data ?? [] : []),
+      fetch(`${API_URL}/calls?companyId=${linkedCompanyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyCall[] : []),
+      fetch(`${API_URL}/emails?companyId=${linkedCompanyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (response) => response.ok ? await response.json() as CompanyEmail[] : []),
     ]);
     const associatedDeals = dealsResult.status === "fulfilled" ? dealsResult.value : nestedDeals;
     setCompany((current) => current ? { ...current, deals: associatedDeals } : current);
@@ -183,7 +207,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
       const limit = firstPage.limit ?? 100;
       const pages = Math.ceil((firstPage.total ?? meetings.length) / limit);
       if (pages > 1) {
-        const remainingPages = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`${API_URL}/meetings?companyId=${linkedCompanyId}&page=${index + 2}&limit=${limit}&sortBy=activityAt&sortOrder=desc`, { cache: "no-store" }).then(async (pageResponse) => {
+        const remainingPages = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`${API_URL}/meetings?companyId=${linkedCompanyId}&page=${index + 2}&limit=${limit}&sortBy=activityAt&sortOrder=desc`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" }).then(async (pageResponse) => {
           if (!pageResponse.ok) throw new Error("Unable to load all company meetings");
           return pageResponse.json() as Promise<{ data?: Meeting[] }>;
         })));
@@ -199,10 +223,16 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
       setMeetingsLoading(false);
     }
   };
-  useEffect(() => { if (activeTab !== "Activities" && company) return; void loadCompany().catch(() => setError("Unable to load company hierarchy")); }, [companyId, activeTab]);
+  useEffect(() => { if (activeTab !== "Activities" && company) return; void loadCompany().catch(() => { setError("Unable to load company hierarchy"); setOverviewLoading(false); }); }, [companyId, activeTab]);
+  // The Overview dashboard loads once per account, once per visit to the tab, and once per explicit refresh.
+  useEffect(() => { if (activeTab === "Overview" && company?.id) void loadOverview(company.id); }, [activeTab, company?.id, overviewToken]);
+  const refreshOverview = async () => {
+    try { await loadCompany(); } catch { setError("Unable to load company hierarchy"); }
+    setOverviewToken((token) => token + 1);
+  };
   const openMeeting = async () => {
     try {
-      const response = await fetch(`${API_URL}/users`, { cache: "no-store" });
+      const response = await fetch(`${API_URL}/users`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
       if (response.ok) {
         const payload = await response.json() as { data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>;
         setUsers(Array.isArray(payload) ? payload : payload.data ?? []);
@@ -215,7 +245,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
   useEffect(() => {
     void (async () => {
       try {
-        const response = await fetch(`${API_URL}/users`, { cache: "no-store" });
+        const response = await fetch(`${API_URL}/users`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
         if (!response.ok) return;
         const payload = await response.json() as { data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>;
         setUsers(Array.isArray(payload) ? payload : payload.data ?? []);
@@ -264,7 +294,20 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
 
             {activeTab === "Overview" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <OverviewWorkspace company={company} meetings={companyMeetings} notes={companyNotes} tasks={companyTasks} deals={company?.deals ?? []} meetingsLoading={meetingsLoading} meetingsError={meetingsError} dealsLoading={dealsLoading} dealsError={dealsError} />
+                <OverviewWorkspace
+                  company={company}
+                  overview={overview}
+                  loading={overviewLoading}
+                  error={overviewError}
+                  onReload={() => void refreshOverview()}
+                  onRefresh={refreshOverview}
+                  onOpenNote={() => setNoteModalOpen(true)}
+                  onOpenTask={() => { setEditingTask(null); setTaskModalOpen(true); }}
+                  onOpenMeeting={() => void openMeeting()}
+                  onOpenCall={() => setCallModalOpen(true)}
+                  onOpenActivities={openActivities}
+                  onOpenTab={setActiveTab}
+                />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -275,7 +318,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
             {activeTab === "Activities" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <ActivityWorkspace company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onOpenNote={() => setNoteModalOpen(true)} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
+                <ActivityWorkspace initialType={activityFilter} company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onOpenNote={() => setNoteModalOpen(true)} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -380,7 +423,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
 function CompanyHierarchy({ company, companies, newRegion, selectedSubCompany, setNewRegion, setSelectedSubCompany, onRefresh, error }: { company: CompanyRecord | null; companies: CompanyRecord[]; newRegion: string; selectedSubCompany: string; setNewRegion: (value: string) => void; setSelectedSubCompany: (value: string) => void; onRefresh: () => Promise<void>; error: string }) {
   const updateRegions = async (regions: string[]) => {
     if (!company) return;
-    await fetch(`${API_URL}/companies/${company.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: company.name, regions }) });
+    await fetch(`${API_URL}/companies/${company.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ name: company.name, regions }) });
     await onRefresh();
   };
   const addRegion = async () => {
@@ -389,12 +432,12 @@ function CompanyHierarchy({ company, companies, newRegion, selectedSubCompany, s
   };
   const addSubCompany = async () => {
     if (!company || !selectedSubCompany) return;
-    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${selectedSubCompany}`, { method: "POST" });
+    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${selectedSubCompany}`, { method: "POST", headers: createHeaders(createIdempotencyKey()) });
     setSelectedSubCompany(""); await onRefresh();
   };
   const removeSubCompany = async (id: string) => {
     if (!company || !window.confirm("Unlink this sub-unit?")) return;
-    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${id}`, { method: "DELETE" });
+    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) });
     await onRefresh();
   };
   if (!company) return error ? <PlaceholderTab title={error} /> : <DetailLoadingSkeleton label="Loading account" />;
@@ -418,10 +461,10 @@ function CompanyContactModal({ companyId, currentContacts, onClose, onSaved }: {
   const [form, setForm] = useState({ email: "", firstName: "", lastName: "", owner: "", title: "", department: "", roleInPurchase: "", phone: "", lifecycleStage: "", leadStatus: "" });
   const creating = useRef(false);
   const update = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
-  useEffect(() => { if (tab !== "existing") return; setLoadingContacts(true); setError(""); void fetch(`${API_URL}/contacts`).then(async (response) => { const payload = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to load contacts"); return payload; }).then((payload: unknown) => { const value = payload as { data?: CompanyContact[]; value?: CompanyContact[] } | null; setContacts(Array.isArray(payload) ? payload : Array.isArray(value?.data) ? value.data : Array.isArray(value?.value) ? value.value : []); }).catch((loadError) => { setContacts([]); setError(loadError instanceof Error ? loadError.message : "Unable to load contacts"); }).finally(() => setLoadingContacts(false)); }, [tab]);
+  useEffect(() => { if (tab !== "existing") return; setLoadingContacts(true); setError(""); void fetch(`${API_URL}/contacts`, { headers: createHeaders(createIdempotencyKey()) }).then(async (response) => { const payload = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to load contacts"); return payload; }).then((payload: unknown) => { const value = payload as { data?: CompanyContact[]; value?: CompanyContact[] } | null; setContacts(Array.isArray(payload) ? payload : Array.isArray(value?.data) ? value.data : Array.isArray(value?.value) ? value.value : []); }).catch((loadError) => { setContacts([]); setError(loadError instanceof Error ? loadError.message : "Unable to load contacts"); }).finally(() => setLoadingContacts(false)); }, [tab]);
   const create = async (event: React.FormEvent) => { event.preventDefault(); if (creating.current) return; creating.current = true; setSaving(true); setError(""); try { const response = await fetch(`${API_URL}/contacts`, { method: "POST", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ firstName: form.firstName, lastName: form.lastName, email: form.email, phone: form.phone, title: form.title, department: form.department, roleInPurchase: form.roleInPurchase, lifecycleStage: form.lifecycleStage, leadStatus: form.leadStatus, owner: form.owner, companyId }) }); const payload = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to create contact"); await onSaved(); } catch (createError) { setError(createError instanceof Error ? createError.message : "Unable to create contact"); } finally { creating.current = false; setSaving(false); } };
   const [linkingIds, setLinkingIds] = useState<Set<string>>(new Set());
-  const addExisting = async (id: string) => { if (linkingIds.has(id)) return; setLinkingIds((current) => new Set(current).add(id)); setError(""); try { const response = await fetch(`${API_URL}/companies/${companyId}/contacts/${id}`, { method: "POST" }); const payload = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to link contact"); await onSaved(); } catch (linkError) { setError(linkError instanceof Error ? linkError.message : "Unable to link contact"); } finally { setLinkingIds((current) => { const next = new Set(current); next.delete(id); return next; }); } };
+  const addExisting = async (id: string) => { if (linkingIds.has(id)) return; setLinkingIds((current) => new Set(current).add(id)); setError(""); try { const response = await fetch(`${API_URL}/companies/${companyId}/contacts/${id}`, { method: "POST", headers: createHeaders(createIdempotencyKey()) }); const payload = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to link contact"); await onSaved(); } catch (linkError) { setError(linkError instanceof Error ? linkError.message : "Unable to link contact"); } finally { setLinkingIds((current) => { const next = new Set(current); next.delete(id); return next; }); } };
   const available = (Array.isArray(contacts) ? contacts : []).filter((contact) => !(currentContacts ?? []).some((current) => current.id === contact.id) && `${contact.firstName} ${contact.lastName ?? ""} ${contact.email ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   return <div className="fixed inset-0 z-[90] grid place-items-center bg-[#111827]/45 p-4"><div className="max-h-[90vh] w-full max-w-[680px] overflow-auto rounded-xl bg-white shadow-2xl"><div className="flex items-center justify-between border-b border-[#dbe4ed] px-6 py-4"><h2 className="text-xl font-bold">{tab === "new" ? "Create new Contact" : "Add existing Contact"}</h2><button className="grid h-9 w-9 place-items-center rounded-md text-[#516f90] transition hover:bg-[#f1f5f9] hover:text-[#213343]" type="button" onClick={onClose} aria-label="Close"><X className="h-5 w-5" aria-hidden="true" /></button></div><div className="grid grid-cols-2 border-b border-[#dbe4ed] text-center font-semibold"><button className={`border-b-4 px-4 py-3 ${tab === "new" ? "border-[#333]" : "border-transparent"}`} type="button" onClick={() => { setTab("new"); setError(""); }}>Create new</button><button className={`border-b-4 px-4 py-3 ${tab === "existing" ? "border-[#333]" : "border-transparent"}`} type="button" onClick={() => { setTab("existing"); setError(""); }}>Add existing</button></div>{error ? <p className="mx-6 mt-4 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">{error}</p> : null}{tab === "new" ? <form className="grid gap-4 p-6 sm:grid-cols-2" onSubmit={create}>{(["email", "firstName", "lastName", "owner", "title", "department", "roleInPurchase", "phone"] as const).map((field) => <label className="grid gap-1 text-sm font-semibold" key={field}>{field === "owner" ? "Contact owner" : field === "title" ? "Job title" : field === "firstName" ? "First name" : field === "lastName" ? "Last name" : field === "phone" ? "Phone number" : field === "department" ? "Department" : field === "roleInPurchase" ? "Role in purchase" : "Email"}<input className="rounded-md border border-[#cbd6e2] px-3 py-2 font-normal" required={field === "email" || field === "firstName"} type={field === "email" ? "email" : "text"} value={form[field]} onChange={(event) => update(field, event.target.value)} /></label>)}<label className="grid gap-1 text-sm font-semibold">Lifecycle stage<select className="rounded-md border border-[#cbd6e2] px-3 py-2 font-normal" value={form.lifecycleStage} onChange={(event) => update("lifecycleStage", event.target.value)}><option value="">Select stage</option><option>Subscriber</option><option>Lead</option><option>Customer</option></select></label><label className="relative grid gap-1 text-sm font-semibold">Lead status<button className="flex w-full items-center justify-between rounded-md border border-[#cbd6e2] px-4 py-3 text-left font-normal" type="button" onClick={() => setStatusOpen((open) => !open)}><span className={leadStatuses.find(([status]) => status === form.leadStatus)?.[1] ?? "text-[#516f90]"}>{form.leadStatus || "Select status"}</span><ChevronDown className="h-4 w-4 text-[#516f90]" aria-hidden="true" /></button>{statusOpen ? <div className="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-48 overflow-y-auto overscroll-contain rounded-md border border-[#cbd6e2] bg-white p-1 shadow-lg">{leadStatuses.map(([status, color]) => <button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-[#f7f9fb]" type="button" key={status} onClick={() => { update("leadStatus", status); setStatusOpen(false); }}><span className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${color}`}>{status}</span></button>)}</div> : null}</label><div className="flex justify-end gap-2 sm:col-span-2"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-4 py-2 font-semibold text-white" disabled={saving} type="submit">{saving ? "Creating..." : "Create"}</button></div></form> : <div className="p-6"><input className="mb-4 w-full rounded-full border-2 border-[#1473e6] px-4 py-3" placeholder="Search Contacts" value={search} onChange={(event) => setSearch(event.target.value)} />{loadingContacts ? <p className="py-6 text-center text-sm text-[#516f90]">Loading contacts...</p> : available.length ? available.map((contact) => <label className="flex items-center gap-3 border-b py-3" key={contact.id}><input type="checkbox" disabled={linkingIds.has(contact.id)} onChange={() => void addExisting(contact.id)} /><span>{contact.firstName} {contact.lastName ?? ""} ({contact.email || "No email"}){contact.company?.name ? ` €” ${contact.company.name}` : ""}</span></label>) : <p className="py-6 text-center text-sm text-[#516f90]">No existing contacts available.</p>}</div>}</div></div>;
 }
@@ -457,7 +500,14 @@ function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, d
   const [dealModal, setDealModal] = useState(false);
   const [contactCards, setContactCards] = useState<CompanyContact[]>(company?.contacts ?? []);
   useEffect(() => { setContactCards(company?.contacts ?? []); }, [company?.contacts]);
-  const dropContact = (from: number, to: number) => setContactCards((current) => { if (from === to) return current; const next = [...current]; const [card] = next.splice(from, 1); next.splice(to, 0, card); return next; });
+  const dropContact = (from: number, to: number) => setContactCards((current) => {
+    if (from === to || from < 0 || from >= current.length || to < 0 || to >= current.length) return current;
+    const next = [...current];
+    const [card] = next.splice(from, 1);
+    if (!card) return current;
+    next.splice(to, 0, card);
+    return next;
+  });
   return <div className="space-y-4">
           <div
             className="hidden"
@@ -475,17 +525,17 @@ function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, d
             >
               <div className="space-y-3">
                 {contactCards.map((contact, contactIndex) => (
-                  <div className="rounded-lg border border-[#dbe4ed] p-3" draggable key={contact.id} onDragStart={(event) => event.dataTransfer.setData("contact-index", String(contactIndex))} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const from = Number(event.dataTransfer.getData("contact-index")); if (Number.isInteger(from)) dropContact(from, contactIndex); }}>
+                  <div className="rounded-lg border border-[#dbe4ed] p-3" draggable key={contact.id || `contact-${contactIndex}`} onDragStart={(event) => event.dataTransfer.setData("contact-index", String(contactIndex))} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const dragged = event.dataTransfer.getData("contact-index"); if (!/^\d+$/.test(dragged)) return; dropContact(Number(dragged), contactIndex); }}>
                     <div className="flex gap-3">
-                      <span className="grid h-10 w-10 place-items-center rounded-full bg-[#fff1eb] font-bold text-[#9b4a24]">{`${contact.firstName[0] ?? ""}${contact.lastName?.[0] ?? ""}`.toUpperCase()}</span>
+                      <span className="grid h-10 w-10 place-items-center rounded-full bg-[#fff1eb] font-bold text-[#9b4a24]">{contactInitials(contact)}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <p className="font-bold">{contact.firstName} {contact.lastName ?? ""}</p>
+                            <p className="font-bold">{contactDisplayName(contact)}</p>
                             <p className="text-xs text-[#516f90]">{contact.title || "No job title"}</p><div className="mt-2 flex flex-wrap gap-1.5 text-[11px]"><span className="rounded-full bg-[#eef2ff] px-2 py-1 font-semibold text-[#40558d]">Department: {repairContactText(contact.department) || "Not set"}</span><span className="rounded-full bg-[#f3f0ff] px-2 py-1 font-semibold text-[#68459a]">Role in purchase: {repairContactText(contact.roleInPurchase) || "Not set"}</span></div>
                             <div className="mt-2 flex flex-wrap gap-1.5"><span className="rounded-full bg-[#eef6f6] px-2 py-0.5 text-[11px] font-semibold text-[#006b70]">{contact.lifecycleStage || "No lifecycle stage"}</span><span className="rounded-full bg-[#fff1eb] px-2 py-0.5 text-[11px] font-semibold text-[#9b4a24]">{contact.leadStatus || "No lead status"}</span><span className="rounded-full bg-[#f2f5f8] px-2 py-0.5 text-[11px] font-semibold text-[#516f90]">{contact.owner?.name || "No owner"}</span></div>
                           </div>
-                          <div className="flex items-center gap-1"><span className="cursor-grab rounded p-1 text-[#516f90]" title="Drag to reorder"><GripVertical className="h-4 w-4" /></span><details className="relative"><summary className="cursor-pointer list-none rounded p-1 text-[#516f90] hover:bg-[#f1f5f9]"><Ellipsis className="h-4 w-4" /></summary><div className="absolute right-0 top-8 z-20 w-40 rounded-lg border border-[#dbe4ed] bg-white p-1 text-xs shadow-lg"><button className="block w-full rounded px-3 py-2 text-left hover:bg-[#f7f9fb]" type="button" onClick={async () => { if (!window.confirm(`Unlink ${contact.firstName} ${contact.lastName ?? ""} from this company?`)) return; const response = await fetch(`${API_URL}/companies/${company?.id}/contacts/${contact.id}`, { method: "DELETE" }); if (response.ok) await onRefresh(); }}>Unlink contact</button><button className="block w-full rounded px-3 py-2 text-left text-red-700 hover:bg-[#fff1eb]" type="button" onClick={async () => { if (window.confirm("Delete this contact permanently?")) { await fetch(`${API_URL}/contacts/${contact.id}`, { method: "DELETE" }); await onRefresh(); } }}>Delete contact</button></div></details></div>
+                          <div className="flex items-center gap-1"><span className="cursor-grab rounded p-1 text-[#516f90]" title="Drag to reorder"><GripVertical className="h-4 w-4" /></span><details className="relative"><summary className="cursor-pointer list-none rounded p-1 text-[#516f90] hover:bg-[#f1f5f9]"><Ellipsis className="h-4 w-4" /></summary><div className="absolute right-0 top-8 z-20 w-40 rounded-lg border border-[#dbe4ed] bg-white p-1 text-xs shadow-lg"><button className="block w-full rounded px-3 py-2 text-left hover:bg-[#f7f9fb]" type="button" onClick={async () => { if (!window.confirm(`Unlink ${contact.firstName} ${contact.lastName ?? ""} from this company?`)) return; const response = await fetch(`${API_URL}/companies/${company?.id}/contacts/${contact.id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) }); if (response.ok) await onRefresh(); }}>Unlink contact</button><button className="block w-full rounded px-3 py-2 text-left text-red-700 hover:bg-[#fff1eb]" type="button" onClick={async () => { if (window.confirm("Delete this contact permanently?")) { await fetch(`${API_URL}/contacts/${contact.id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) }); await onRefresh(); } }}>Delete contact</button></div></details></div>
                         </div>
                         <p className="mt-3 flex items-center gap-2 text-xs text-[#213343]">
                           <Mail className="h-3.5 w-3.5 text-[#516f90]" />
@@ -772,19 +822,386 @@ function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMe
   );
 }
 
-function OverviewWorkspace({ company, meetings, notes, tasks, deals, meetingsLoading, meetingsError, dealsLoading, dealsError }: { company: CompanyRecord | null; meetings: Meeting[]; notes: CompanyNote[]; tasks: CompanyTask[]; deals: CompanyDeal[]; meetingsLoading: boolean; meetingsError: string; dealsLoading: boolean; dealsError: string }) {
-  const [filter, setFilter] = useState("All");
-  const events = [
-    ...meetings.map((item) => ({ id: `meeting-${item.id}`, type: "Meeting", title: item.name, date: item.activityAt, detail: item.contact ? `${item.contact.firstName} ${item.contact.lastName ?? ""}` : "Company meeting" })),
-    ...notes.map((item) => ({ id: `note-${item.id}`, type: "Note", title: item.title || "Note", date: item.createdAt, detail: item.body.replace(/<[^>]+>/g, "").slice(0, 140) })),
-    ...tasks.filter((item) => item.dueAt).map((item) => ({ id: `task-${item.id}`, type: "Task", title: item.title, date: item.dueAt || "", detail: item.status || "Task update" })),
-  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
-  const visibleEvents = filter === "All" ? events : events.filter((event) => event.type === filter);
-  const overdue = tasks.filter((task) => task.status !== "COMPLETED" && task.dueAt && new Date(task.dueAt) < new Date());
-  const openDeals = deals.filter((deal) => !["Closed Won", "Closed Lost"].includes(deal.stage || ""));
-  const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-  const summary = (label: string, count: number, href: string) => <div className="flex items-center justify-between border-b border-[#e7edf3] py-3 last:border-0"><span className="text-sm font-semibold text-[#213343]">{label}</span><Link className="text-sm font-semibold text-[#007a8a]" href={href}>{count} · View all</Link></div>;
-  return <section className="space-y-4"><div className="flex items-center gap-2 px-1"><ChevronDown className="h-5 w-5" /><h2 className="text-2xl font-bold text-[#213343]">Overview</h2></div><div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]"><div className="space-y-4"><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Recent activity</h3><p className="mt-1 text-sm text-[#516f90]">Latest company-related updates</p></div><Link className="text-sm font-semibold text-[#007a8a]" href={`/companies/${company?.id}/activities`}>View all activities</Link></div><div className="mt-4 flex flex-wrap gap-2">{["All", "Meeting", "Note", "Task"].map((item) => <button className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${filter === item ? "border-[#007a8a] bg-[#eef6f6] text-[#007a8a]" : "border-[#dbe4ed] text-[#516f90]"}`} key={item} type="button" onClick={() => setFilter(item)}>{item}</button>)}</div>{meetingsLoading ? <p className="py-8 text-center text-sm text-[#516f90]">Loading activity...</p> : meetingsError ? <p className="py-8 text-center text-sm text-[#b42318]">{meetingsError}</p> : visibleEvents.length ? <div className="mt-3 divide-y divide-[#e7edf3]">{visibleEvents.map((event) => <details className="group py-3" key={event.id}><summary className="flex cursor-pointer list-none items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-full bg-[#eef6f6] text-xs font-bold text-[#007a8a]">{event.type[0]}</span><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-[#213343]">{event.title}</span><span className="block text-xs text-[#516f90]">{event.type} · {new Date(event.date).toLocaleString()}</span></span><ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary><p className="ml-11 mt-2 text-sm text-[#516f90]">{event.detail}</p></details>)}</div> : <p className="py-8 text-center text-sm text-[#516f90]">No company activity yet.</p>}</section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Associated records</h3>{summary("Meetings", meetings.length, `/meetings?companyId=${company?.id}`)}{summary("Tasks", tasks.length, `/tasks?companyId=${company?.id}`)}{summary("Contacts", company?.contacts.length ?? 0, `/companies/${company?.id}?tab=Related`)}{summary("Notes", notes.length, `/companies/${company?.id}?tab=Related`)}</section></div><aside className="space-y-4"><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Upcoming & overdue</h3><div className="mt-2">{summary("Overdue tasks", overdue.length, `/tasks?companyId=${company?.id}&status=overdue`)}{summary("Upcoming meetings", meetings.filter((item) => new Date(item.activityAt) >= new Date()).length, `/meetings?companyId=${company?.id}`)}</div></section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-bold">Deals</h3><Link className="text-sm font-semibold text-[#007a8a]" href={`/deals?companyId=${company?.id}`}>View all</Link></div>{dealsLoading ? <p className="py-5 text-sm text-[#516f90]">Loading deals...</p> : dealsError ? <p className="py-5 text-sm text-[#b42318]">{dealsError}</p> : <><p className="mt-3 text-sm text-[#516f90]">{openDeals.length} open deals · {money.format(openDeals.reduce((sum, deal) => sum + Number(deal.amount || 0), 0))}</p><div className="mt-3 space-y-2">{openDeals.slice(0, 4).map((deal) => <Link className="block rounded-lg bg-[#f7f9fb] p-3" href={`/deals?companyId=${company?.id}`} key={deal.id}><p className="font-semibold text-[#007a8a]">{deal.name}</p><p className="mt-1 text-xs text-[#516f90]">{deal.stage || "No stage"} · {deal.closeDate ? new Date(deal.closeDate).toLocaleDateString() : "No close date"}</p></Link>)}</div></>}</section><section className="rounded-xl border border-[#dbe4ed] bg-white p-5"><h3 className="text-lg font-bold">Record counts</h3>{summary("Emails", 0, `/companies/${company?.id}?tab=Related`)}{summary("Files", 0, `/companies/${company?.id}?tab=Related`)}</section></aside></div></section>;
+type OverviewRecordItem = { id: string; title: string; subtitle?: string | null; owner?: string | null; date?: string | null; status?: string | null };
+type OverviewRecordGroup = { count: number; items: OverviewRecordItem[]; unsupported?: boolean };
+type OverviewRecordKey = "contacts" | "deals" | "tasks" | "meetings" | "notes" | "calls" | "emails" | "files";
+type CompanyOverview = {
+  metrics: { deals: number; contacts: number; openTasks: number; meetings: number };
+  deals: {
+    openCount: number;
+    openValue: number;
+    wonCount: number;
+    wonValue: number;
+    lostCount: number;
+    lostValue: number;
+    open: Array<{ id: string; name: string; stage: string; pipeline: string; amount: number | null; closeDate: string | null; owner: { id: string; name: string } | null }>;
+  };
+  overdueTasks: Array<{ id: string; title: string; dueAt: string | null; priority: string | null; status: string; taskType: string | null; assignee: { id: string; name: string } | null }>;
+  upcomingMeetings: Array<{ id: string; name: string; activityAt: string; type: string | null; location: string | null; owner: { id: string; name: string } | null }>;
+  records: Record<OverviewRecordKey, OverviewRecordGroup>;
+  activity: CompanyActivityEvent[];
+};
+
+const overviewMoney = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const overviewDate = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "No date";
+const overviewDateTime = (value?: string | null) => value ? new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "No date";
+const overviewPriority = (priority?: string | null) => ({ LOW: "bg-[#eaf3ff] text-[#1683ff]", MEDIUM: "bg-[#fff5df] text-[#a06400]", HIGH: "bg-[#fff1eb] text-[#c2410c]", URGENT: "bg-[#fdeced] text-[#b02a37]" }[priority || ""] || "bg-[#eef3f8] text-[#516f90]");
+
+function OverviewMetricTile({ label, value, icon, href, onClick }: { label: string; value: number; icon: React.ReactNode; href?: string; onClick?: () => void }) {
+  const className = "flex items-center gap-3 rounded-xl border border-[#dbe4ed] bg-white p-4 text-left shadow-sm transition hover:border-[#007a8a] hover:shadow";
+  const body = (
+    <>
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#eef6f6] text-[#007a8a]">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-2xl font-bold leading-tight text-[#213343]">{value}</span>
+        <span className="block truncate text-[11px] font-semibold uppercase tracking-wide text-[#516f90]">{label}</span>
+      </span>
+    </>
+  );
+  if (href) return <Link className={className} href={href}>{body}</Link>;
+  return <button className={className} type="button" onClick={onClick}>{body}</button>;
+}
+
+function OverviewCardShell({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="rounded-xl border border-[#dbe4ed] bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-bold text-[#213343]">{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label="Loading account overview">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((tile) => <div className="h-[74px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" key={tile} />)}
+      </div>
+      <div className="h-[86px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="space-y-4">
+          <div className="h-[280px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" />
+          <div className="h-[220px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" />
+        </div>
+        <div className="space-y-4">
+          <div className="h-[200px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" />
+          <div className="h-[220px] animate-pulse rounded-xl border border-[#dbe4ed] bg-[#f1f5f9]" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OverviewWorkspace({
+  company,
+  overview,
+  loading,
+  error,
+  onReload,
+  onRefresh,
+  onOpenNote,
+  onOpenTask,
+  onOpenMeeting,
+  onOpenCall,
+  onOpenActivities,
+  onOpenTab
+}: {
+  company: CompanyRecord | null;
+  overview: CompanyOverview | null;
+  loading: boolean;
+  error: string;
+  onReload: () => void;
+  onRefresh: () => Promise<void>;
+  onOpenNote: () => void;
+  onOpenTask: () => void;
+  onOpenMeeting: () => void;
+  onOpenCall: () => void;
+  onOpenActivities: (filter?: string) => void;
+  onOpenTab: (tab: string) => void;
+}) {
+  const [contactModal, setContactModal] = useState(false);
+  const [dealModal, setDealModal] = useState(false);
+  const [completingId, setCompletingId] = useState("");
+  const [actionError, setActionError] = useState("");
+  const companyId = company?.id ?? "";
+  const dealsHref = `/deals?companyId=${encodeURIComponent(companyId)}`;
+  const meetingsHref = `/meetings?companyId=${encodeURIComponent(companyId)}`;
+  const completeTask = async (taskId: string) => {
+    setCompletingId(taskId);
+    setActionError("");
+    try {
+      const response = await fetch(`${API_URL}/tasks/${taskId}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ status: "COMPLETED" }) });
+      const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+      if (!response.ok) throw new Error([payload?.message].flat().filter(Boolean).join(", ") || "Unable to complete this task");
+      await onRefresh();
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "Unable to complete this task");
+    } finally {
+      setCompletingId("");
+    }
+  };
+  const quickActions: Array<{ label: string; icon: React.ReactNode; run: () => void }> = [
+    { label: "Add note", icon: <MessageSquarePlus className="h-4 w-4" />, run: onOpenNote },
+    { label: "Create task", icon: <Target className="h-4 w-4" />, run: onOpenTask },
+    { label: "Schedule meeting", icon: <CalendarDays className="h-4 w-4" />, run: onOpenMeeting },
+    { label: "Create deal", icon: <BriefcaseBusiness className="h-4 w-4" />, run: () => setDealModal(true) },
+    { label: "Add contact", icon: <UsersRound className="h-4 w-4" />, run: () => setContactModal(true) },
+    { label: "Log call", icon: <Phone className="h-4 w-4" />, run: onOpenCall }
+  ];
+  const categories: Array<{ key: OverviewRecordKey; label: string; icon: React.ReactNode; href?: string; onView?: () => void }> = [
+    { key: "contacts", label: "Contacts", icon: <UsersRound className="h-4 w-4" />, onView: () => onOpenTab("Related") },
+    { key: "deals", label: "Deals", icon: <BriefcaseBusiness className="h-4 w-4" />, href: dealsHref },
+    { key: "tasks", label: "Tasks", icon: <Target className="h-4 w-4" />, onView: () => onOpenActivities("TASK") },
+    { key: "meetings", label: "Meetings", icon: <CalendarDays className="h-4 w-4" />, href: meetingsHref },
+    { key: "notes", label: "Notes", icon: <MessageSquarePlus className="h-4 w-4" />, onView: () => onOpenActivities("NOTE") },
+    { key: "calls", label: "Calls", icon: <Phone className="h-4 w-4" />, onView: () => onOpenActivities("CALL") },
+    { key: "emails", label: "Emails", icon: <Mail className="h-4 w-4" />, onView: () => onOpenActivities("EMAIL") },
+    { key: "files", label: "Files", icon: <FileUp className="h-4 w-4" /> }
+  ];
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+      <div className="flex items-center gap-2">
+        <ChevronDown className="h-5 w-5 text-[#213343]" />
+        <h2 className="text-2xl font-bold text-[#213343]">Overview</h2>
+      </div>
+      <button className="inline-flex items-center gap-2 rounded-md border border-[#cbd6e2] px-3 py-1.5 text-xs font-semibold text-[#516f90] transition hover:border-[#007a8a] hover:text-[#007a8a]" type="button" onClick={onReload} disabled={loading}>
+        <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+        Refresh
+      </button>
+    </div>
+  );
+  if (!overview || !company) {
+    if (loading) return <section className="space-y-4">{header}<OverviewSkeleton /></section>;
+    return (
+      <section className="space-y-4">
+        {header}
+        <div className="rounded-xl border border-[#f5c2c7] bg-[#fdeced] p-6 text-center">
+          <p className="text-sm font-semibold text-[#b02a37]">{error || "This account could not be loaded."}</p>
+          <button className="mt-3 rounded-md bg-[#ff5c35] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={onReload}>Try again</button>
+        </div>
+      </section>
+    );
+  }
+  const { metrics, deals, overdueTasks, upcomingMeetings, records, activity } = overview;
+  return (
+    <section className="space-y-4">
+      {header}
+      {error ? <p className="rounded-md border border-[#f5c2c7] bg-[#fdeced] px-3 py-2 text-xs font-semibold text-[#b02a37]" role="alert">{error}</p> : null}
+      {actionError ? <p className="rounded-md border border-[#f5c2c7] bg-[#fdeced] px-3 py-2 text-xs font-semibold text-[#b02a37]" role="alert">{actionError}</p> : null}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <OverviewMetricTile label="Total deals" value={metrics.deals} icon={<BriefcaseBusiness className="h-5 w-5" />} href={dealsHref} />
+        <OverviewMetricTile label="Associated contacts" value={metrics.contacts} icon={<UsersRound className="h-5 w-5" />} onClick={() => onOpenTab("Related")} />
+        <OverviewMetricTile label="Open tasks" value={metrics.openTasks} icon={<Target className="h-5 w-5" />} onClick={() => onOpenActivities("TASK")} />
+        <OverviewMetricTile label="Meetings" value={metrics.meetings} icon={<CalendarDays className="h-5 w-5" />} href={meetingsHref} />
+      </div>
+
+      <section className="rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-sm">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-[#516f90]">Quick actions</h3>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {quickActions.map((action) => (
+            <button className="inline-flex items-center gap-2 rounded-md border border-[#cbd6e2] px-3 py-2 text-xs font-semibold text-[#213343] transition hover:border-[#007a8a] hover:bg-[#eef6f6] hover:text-[#007a8a]" key={action.label} type="button" onClick={action.run}>
+              {action.icon}
+              {action.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-4">
+          <OverviewCardShell
+            title="Recent activity"
+            action={<button className="text-sm font-semibold text-[#007a8a] hover:underline" type="button" onClick={() => onOpenActivities("all")}>View all activities</button>}
+          >
+            <p className="mt-1 text-sm text-[#516f90]">The latest changes recorded against this account</p>
+            {activity.length ? (
+              <div className="mt-3 divide-y divide-[#e7edf3]">
+                {activity.map((event) => {
+                  const href = activityDetailLink(event);
+                  const created = event.action === "created" && event.afterValues && Object.keys(event.afterValues).length > 0;
+                  const changed = (event.changedFields ?? []).length > 0;
+                  return (
+                    <details className="group py-3" key={event.id}>
+                      <summary className="flex cursor-pointer list-none items-start gap-3">
+                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#eef6f6] text-[#007a8a]">{activityIcon(event.eventType)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold text-[#213343]">
+                            {event.actor?.name || event.actorLabelSnapshot} {event.action} {activitySourceLabels[event.sourceType] ?? event.sourceType.toLowerCase()}{" "}
+                            {href ? (
+                              <Link className="text-[#007a8a] underline-offset-2 hover:underline" href={href} onClick={(linkEvent) => linkEvent.stopPropagation()}>“{event.sourceLabelSnapshot}”</Link>
+                            ) : (
+                              <span className="text-[#007a8a]">“{event.sourceLabelSnapshot}”</span>
+                            )}
+                          </span>
+                          <span className="mt-0.5 block truncate text-xs text-[#516f90]">{activitySummary(event)}</span>
+                          <span className="mt-0.5 block text-xs text-[#8293a6]">{new Date(event.occurredAt).toLocaleString()}</span>
+                        </span>
+                        <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-[#516f90] transition group-open:rotate-180" />
+                      </summary>
+                      {changed ? (
+                        <div className="ml-11 mt-3 overflow-x-auto rounded-md border border-[#e7edf3]">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-[#f7f9fb] text-[#516f90]">
+                              <tr><th className="px-3 py-2">Field</th><th className="px-3 py-2">Previous</th><th className="px-3 py-2">New</th></tr>
+                            </thead>
+                            <tbody>
+                              {event.changedFields.map((field) => (
+                                <tr className="border-t border-[#e7edf3]" key={field.field}>
+                                  <td className="px-3 py-2 font-semibold">{activityFieldLabel(field.field, field.label)}</td>
+                                  <td className="px-3 py-2">{activityValue(field.previous)}</td>
+                                  <td className="px-3 py-2">{activityValue(field.next)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : created ? (
+                        <div className="ml-11 mt-3 grid gap-2 rounded-md bg-[#f7f9fb] p-3 text-sm sm:grid-cols-2">
+                          {Object.entries(event.afterValues ?? {}).map(([key, value]) => (
+                            <div key={key}>
+                              <span className="text-xs text-[#516f90]">{activityFieldLabel(key)}</span>
+                              <p className="break-words font-semibold text-[#213343]">{activityValue(value)}</p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="ml-11 mt-2 text-xs text-[#516f90]">No field-level detail was recorded for this event.</p>
+                      )}
+                    </details>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-3 rounded-lg border border-dashed border-[#cbd6e2] p-6 text-center">
+                <p className="text-sm text-[#516f90]">No activity recorded for this account yet.</p>
+                <button className="mt-3 rounded-md border border-[#cbd6e2] px-3 py-2 text-xs font-semibold text-[#213343]" type="button" onClick={onOpenNote}>Add the first note</button>
+              </div>
+            )}
+          </OverviewCardShell>
+
+          <OverviewCardShell title="Associated records">
+            <p className="mt-1 text-sm text-[#516f90]">Expand a category to see its latest records</p>
+            <div className="mt-2 divide-y divide-[#e7edf3]">
+              {categories.map((category) => {
+                const group = records[category.key];
+                return (
+                  <details className="group py-3" key={category.key}>
+                    <summary className="flex cursor-pointer list-none items-center gap-3">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#f1f5f9] text-[#516f90]">{category.icon}</span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#213343]">{category.label}</span>
+                      <span className="shrink-0 rounded-full bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#516f90]">{group.count}</span>
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[#516f90] transition group-open:rotate-180" />
+                    </summary>
+                    <div className="ml-11 mt-2 space-y-2">
+                      {group.items.length ? group.items.map((item) => (
+                        <div className="rounded-lg bg-[#f7f9fb] p-3" key={item.id}>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[#213343]">{item.title}</p>
+                            {item.status ? <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-[#516f90]">{item.status}</span> : null}
+                          </div>
+                          <p className="mt-1 truncate text-xs text-[#516f90]">{[item.subtitle, item.owner, item.date ? overviewDate(item.date) : null].filter(Boolean).join(" · ") || "No further details"}</p>
+                        </div>
+                      )) : (
+                        <p className="text-xs text-[#516f90]">{group.unsupported ? "Files are not tracked on accounts yet." : `No ${category.label.toLowerCase()} linked to this account yet.`}</p>
+                      )}
+                      {category.href ? (
+                        <Link className="inline-flex items-center gap-1 text-xs font-bold text-[#007a8a]" href={category.href}>View all {category.label.toLowerCase()} <ChevronRight className="h-3.5 w-3.5" /></Link>
+                      ) : category.onView ? (
+                        <button className="inline-flex items-center gap-1 text-xs font-bold text-[#007a8a]" type="button" onClick={category.onView}>View all {category.label.toLowerCase()} <ChevronRight className="h-3.5 w-3.5" /></button>
+                      ) : null}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          </OverviewCardShell>
+        </div>
+
+        <aside className="min-w-0 space-y-4">
+          <OverviewCardShell title="Upcoming & overdue">
+            <div className="mt-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#b02a37]">Overdue tasks ({overdueTasks.length})</p>
+              <div className="mt-2 space-y-2">
+                {overdueTasks.length ? overdueTasks.map((task) => (
+                  <div className="rounded-lg border border-[#f5c2c7] bg-[#fff8f8] p-3" key={task.id}>
+                    <p className="text-sm font-semibold text-[#213343]">{task.title}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded bg-[#fdeced] px-2 py-1 font-semibold text-[#b02a37]">Due {overviewDateTime(task.dueAt)}</span>
+                      <span className={`rounded px-2 py-1 font-semibold ${overviewPriority(task.priority)}`}>{task.priority || "No priority"}</span>
+                      <span className="rounded bg-[#eef3f8] px-2 py-1 font-semibold text-[#516f90]">{task.assignee?.name || "Unassigned"}</span>
+                    </div>
+                    <button className="mt-2 rounded-md border border-[#cbd6e2] px-3 py-1.5 text-xs font-semibold text-[#213343] transition hover:border-[#007a8a] hover:text-[#007a8a] disabled:opacity-60" type="button" disabled={completingId === task.id} onClick={() => void completeTask(task.id)}>
+                      {completingId === task.id ? "Completing..." : "Mark complete"}
+                    </button>
+                  </div>
+                )) : <p className="rounded-lg bg-[#f7f9fb] p-3 text-xs text-[#516f90]">Nothing overdue on this account.</p>}
+              </div>
+              <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[#516f90]">Upcoming meetings ({upcomingMeetings.length})</p>
+              <div className="mt-2 space-y-2">
+                {upcomingMeetings.length ? upcomingMeetings.map((meeting) => (
+                  <div className="rounded-lg bg-[#f7f9fb] p-3" key={meeting.id}>
+                    <p className="text-sm font-semibold text-[#213343]">{meeting.name}</p>
+                    <p className="mt-1 text-xs text-[#516f90]">{overviewDateTime(meeting.activityAt)} · {meeting.owner?.name || "No organiser"}</p>
+                    {meeting.location ? <p className="mt-1 truncate text-xs text-[#8293a6]">{meeting.location}</p> : null}
+                    <Link className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-[#007a8a]" href={meetingsHref}>Open meeting <ChevronRight className="h-3.5 w-3.5" /></Link>
+                  </div>
+                )) : (
+                  <div className="rounded-lg bg-[#f7f9fb] p-3">
+                    <p className="text-xs text-[#516f90]">No meetings scheduled.</p>
+                    <button className="mt-2 text-xs font-bold text-[#007a8a]" type="button" onClick={onOpenMeeting}>Schedule a meeting</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </OverviewCardShell>
+
+          <OverviewCardShell title="Deals" action={<Link className="text-sm font-semibold text-[#007a8a] hover:underline" href={dealsHref}>View all</Link>}>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="rounded-lg bg-[#eef6f6] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#516f90]">Open value</p>
+                <p className="mt-1 truncate text-lg font-bold text-[#007a8a]">{overviewMoney.format(deals.openValue)}</p>
+              </div>
+              <div className="rounded-lg bg-[#f7f9fb] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#516f90]">Open deals</p>
+                <p className="mt-1 text-lg font-bold text-[#213343]">{deals.openCount}</p>
+              </div>
+              <div className="rounded-lg bg-[#e5f8f2] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#516f90]">Won</p>
+                <p className="mt-1 text-lg font-bold text-[#007d68]">{deals.wonCount}</p>
+              </div>
+              <div className="rounded-lg bg-[#fdeced] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#516f90]">Lost</p>
+                <p className="mt-1 text-lg font-bold text-[#b02a37]">{deals.lostCount}</p>
+              </div>
+            </div>
+            <div className="mt-3 space-y-2">
+              {deals.open.length ? deals.open.map((deal) => (
+                <Link className="block rounded-lg bg-[#f7f9fb] p-3 transition hover:bg-[#eef6f6]" href={dealsHref} key={deal.id}>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[#007a8a]">{deal.name}</p>
+                    {deal.amount == null ? null : <span className="shrink-0 text-xs font-semibold text-[#213343]">{overviewMoney.format(deal.amount)}</span>}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-[#516f90]">{deal.stage} · {deal.pipeline} · {deal.closeDate ? overviewDate(deal.closeDate) : "No close date"}</p>
+                </Link>
+              )) : (
+                <div className="rounded-lg bg-[#f7f9fb] p-3">
+                  <p className="text-xs text-[#516f90]">No open deals on this account.</p>
+                  <button className="mt-2 text-xs font-bold text-[#007a8a]" type="button" onClick={() => setDealModal(true)}>Create a deal</button>
+                </div>
+              )}
+            </div>
+          </OverviewCardShell>
+        </aside>
+      </div>
+
+      {dealModal ? <CreateDealModal company={company} onClose={() => setDealModal(false)} onSaved={async () => { setDealModal(false); await onRefresh(); }} /> : null}
+      {contactModal ? <CompanyContactModal companyId={company.id} currentContacts={company.contacts} onClose={() => setContactModal(false)} onSaved={async () => { setContactModal(false); await onRefresh(); }} /> : null}
+    </section>
+  );
 }
 
 function LegacyOverviewWorkspace() {
@@ -1106,6 +1523,55 @@ function ReactionRow() {
 
 type CompanyActivityEvent = { id: string; actor: { id: string | null; name: string }; actorLabelSnapshot: string; eventType: string; action: string; sourceType: string; sourceId: string | null; sourceLabelSnapshot: string; beforeValues?: Record<string, unknown> | null; afterValues?: Record<string, unknown> | null; changedFields: Array<{ field: string; label: string; previous: unknown; next: unknown }>; source: string; occurredAt: string };
 
+// Shared by the Overview digest and the full Activities timeline so both read the same way.
+const activityValue = (value: unknown) => value == null || value === "" ? "Not set" : typeof value === "object" ? JSON.stringify(value) : String(value);
+const activitySourceLabels: Record<string, string> = { COMPANY: "company", DEAL: "deal", CONTACT: "contact", TASK: "task", MEETING: "meeting", NOTE: "note", CALL: "call", EMAIL: "email", FILE: "file", ASSOCIATION: "association" };
+// Stored history keeps raw column names; these make them read like English without rewriting the records.
+const activityFieldLabels: Record<string, string> = {
+  ownerId: "Owner", assigneeId: "Assignee", companyId: "Account", contactId: "Contact", parentCompanyId: "Parent account",
+  dueAt: "Due date", closeDate: "Close date", expectedCloseDate: "Expected close date", reminderAt: "Reminder", activityAt: "Date",
+  lifecycleStage: "Lifecycle stage", leadStatus: "Lead status", taskType: "Task type", numberOfEmployees: "Employees",
+  annualRevenue: "Annual revenue", linkedinCompanyPage: "LinkedIn page", gstNumber: "GST number"
+};
+const activityFieldLabel = (field: string, fallback?: string) => activityFieldLabels[field]
+  ?? (fallback && fallback !== field ? fallback : field.replace(/([A-Z])/g, " $1").replace(/^./, (character) => character.toUpperCase()).trim());
+const activitySummary = (event: CompanyActivityEvent) => {
+  const fields = event.changedFields ?? [];
+  if (fields.length === 1) return `${activityFieldLabel(fields[0].field, fields[0].label)} changed from ${activityValue(fields[0].previous)} to ${activityValue(fields[0].next)}`;
+  if (fields.length > 1) return `${fields.length} fields changed`;
+  if (event.action === "created") {
+    const values = event.afterValues ?? {};
+    const text = values.body ?? values.description ?? values.notes;
+    // A note's own text reads better than "body: ... · title: ...", and the title is already in the headline.
+    if (typeof text === "string" && text.trim()) return text.trim().slice(0, 160);
+    return Object.entries(values)
+      .filter(([, value]) => value != null && value !== "" && String(value) !== event.sourceLabelSnapshot)
+      .slice(0, 3)
+      .map(([key, value]) => `${activityFieldLabel(key)}: ${activityValue(value)}`)
+      .join(" · ") || "Created";
+  }
+  return "Details available";
+};
+const activityIcon = (eventType: string) => {
+  const className = "h-4 w-4";
+  if (eventType === "TASK") return <Target className={className} />;
+  if (eventType === "DEAL") return <BriefcaseBusiness className={className} />;
+  if (eventType === "MEETING") return <CalendarDays className={className} />;
+  if (eventType === "NOTE") return <MessageSquarePlus className={className} />;
+  if (eventType === "CONTACT") return <UsersRound className={className} />;
+  if (eventType === "CALL") return <Phone className={className} />;
+  if (eventType === "EMAIL") return <Mail className={className} />;
+  if (eventType === "FILE") return <FileUp className={className} />;
+  if (eventType === "ASSOCIATION") return <ExternalLink className={className} />;
+  return <Building2 className={className} />;
+};
+const activityDetailLink = (event: CompanyActivityEvent) => {
+  if (!event.sourceId) return null;
+  if (event.sourceType === "CONTACT") return `/contacts/${event.sourceId}`;
+  if (event.sourceType === "COMPANY") return `/companies/${event.sourceId}`;
+  return null;
+};
+
 function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setType }: { company: CompanyRecord | null; calls: CompanyCall[]; onOpenCall: () => void; onPhoneCall: () => void; type: string; setType: (value: string) => void }) {
   const [search, setSearch] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState("all");
@@ -1416,15 +1882,17 @@ function ActivityCategoryBar({ type, setType }: { type: string; setType: (value:
   return <div className="flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{tabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div>;
 }
 
-function ActivityWorkspace({ company, meetings, calls, emails, notes, tasks, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onOpenNote, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onOpenNote: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
+function ActivityWorkspace({ initialType, company, meetings, calls, emails, notes, tasks, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onOpenNote, onCreateTask, onEditTask, onTaskChange }: { initialType: string; company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onOpenNote: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [events, setEvents] = useState<CompanyActivityEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [eventError, setEventError] = useState("");
   const [search, setSearch] = useState("");
-  const [type, setType] = useState("all");
+  const [type, setType] = useState(initialType);
   const [source, setSource] = useState("all");
+  // Overview's "View all" links land here with the matching category already selected.
+  useEffect(() => { setType(initialType); }, [initialType]);
   const loadEvents = async (reset = false) => {
     if (!company || loadingEvents) return;
     setLoadingEvents(true); setEventError("");
@@ -1432,7 +1900,7 @@ function ActivityWorkspace({ company, meetings, calls, emails, notes, tasks, onO
       const params = new URLSearchParams({ limit: "25", type, source });
       if (search.trim()) params.set("search", search.trim());
       if (!reset && cursor) params.set("cursor", cursor);
-      const response = await fetch(`${API_URL}/companies/${encodeURIComponent(company.id)}/activity-events?${params}`, { cache: "no-store" });
+      const response = await fetch(`${API_URL}/companies/${encodeURIComponent(company.id)}/activity-events?${params}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
       if (!response.ok) throw new Error("Unable to load activity history");
       const payload = await response.json() as { items: CompanyActivityEvent[]; nextCursor: string | null; hasMore: boolean };
       setEvents((current) => reset ? payload.items : [...current, ...payload.items]); setCursor(payload.nextCursor); setHasMore(payload.hasMore);
@@ -1445,12 +1913,12 @@ function ActivityWorkspace({ company, meetings, calls, emails, notes, tasks, onO
   if (type === "TASK") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="px-4"><TaskActivityList company={company} tasks={tasks} onCreateTask={onCreateTask} onEditTask={onEditTask} onTaskChange={onTaskChange} /></div></section>;
   if (type === "NOTE") return <NotesActivityView company={company} notes={notes} calls={calls} tasks={tasks} onOpenNote={onOpenNote} type={type} setType={setType} />;
   if (type === "MEETING") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="p-4"><div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-bold text-[#213343]">Meetings</h3><div className="flex items-center gap-3"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{meetings.length}</span><button className="rounded-md bg-[#ff5c35] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={onOpenMeeting}>Add meeting</button></div></div>{meetings.length ? <div className="space-y-3">{meetings.map((meeting) => <TimelineCard key={meeting.id} title={meeting.name} date={new Date(meeting.activityAt).toLocaleString()} body={[meeting.type, meeting.location].filter(Boolean).join(" · ") || "Account meeting"} outcome={meeting.outcome} />)}</div> : <p className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No meetings linked to this company yet.</p>}</div></section>;
-  const format = (value: unknown) => value == null || value === "" ? "Not set" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  const labels: Record<string, string> = { COMPANY: "company", DEAL: "deal", CONTACT: "contact", TASK: "task", MEETING: "meeting", NOTE: "note", FILE: "file", ASSOCIATION: "association" };
-  const summary = (event: CompanyActivityEvent) => { const values = event.afterValues ?? {}; const fields = event.changedFields ?? []; if (fields.length === 1) return `${fields[0].label}: ${format(fields[0].previous)} → ${format(fields[0].next)}`; if (fields.length > 1) return `${fields.length} fields changed`; if (event.action === "created") return Object.entries(values).slice(0, 3).map(([key, value]) => `${key}: ${format(value)}`).join(" · "); return "Details available"; };
-  const icon = (event: CompanyActivityEvent) => event.eventType === "TASK" ? <Target className="h-4 w-4" /> : event.eventType === "DEAL" ? <BriefcaseBusiness className="h-4 w-4" /> : event.eventType === "MEETING" ? <CalendarDays className="h-4 w-4" /> : event.eventType === "NOTE" ? <MessageSquarePlus className="h-4 w-4" /> : event.eventType === "CONTACT" ? <UsersRound className="h-4 w-4" /> : <Building2 className="h-4 w-4" />;
+  const format = activityValue;
+  const labels = activitySourceLabels;
+  const summary = activitySummary;
+  const icon = (event: CompanyActivityEvent) => activityIcon(event.eventType);
   const activityTabs = [["All activities", "all"], ["Notes", "NOTE"], ["Emails", "EMAIL"], ["Calls", "CALL"], ["Tasks", "TASK"], ["Meetings", "MEETING"]] as const;
-  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><button className="text-sm font-semibold text-[#007a8a]" type="button" onClick={() => void loadEvents(true)}>Refresh</button></div><div className="mt-4 flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{activityTabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[minmax(0,1fr)_150px_150px_auto]"><input className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" placeholder="Search activity" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { setCursor(null); void loadEvents(true); } }} /><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={type} onChange={(event) => setType(event.target.value)}><option value="all">All activity</option><option value="COMPANY">Company</option><option value="DEAL">Deals</option><option value="CONTACT">Contacts</option><option value="TASK">Tasks</option><option value="MEETING">Meetings</option><option value="CALL">Calls</option><option value="EMAIL">Emails</option><option value="NOTE">Notes</option><option value="FILE">Files</option><option value="ASSOCIATION">Associations</option></select><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All sources</option><option value="USER_ACTION">User action</option><option value="IMPORT">Import</option><option value="AUTOMATION">Automation</option><option value="INTEGRATION">Integration</option><option value="SYSTEM">System</option></select><button className="rounded-md border px-3 py-2 text-sm" type="button" onClick={() => { setSearch(""); setType("all"); setSource("all"); }}>Clear</button></div></div><div className="p-4">{eventError ? <div className="rounded-md bg-red-50 p-4 text-sm text-red-700">{eventError}<button className="ml-3 font-semibold underline" type="button" onClick={() => void loadEvents(true)}>Retry</button></div> : null}{loadingEvents && !events.length ? <p className="py-8 text-center text-sm text-[#516f90]">Loading activity...</p> : events.length ? <div className="divide-y divide-[#e7edf3]">{events.map((event) => <details className="group py-4" key={event.id}><summary className="flex cursor-pointer list-none gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#eef6f6] text-xs font-bold text-[#007a8a]">{icon(event)}</span><span className="min-w-0 flex-1"><span className="block font-semibold text-[#213343]">{event.actor?.name || event.actorLabelSnapshot} {event.action} {labels[event.sourceType] ?? event.sourceType.toLowerCase()} {event.sourceId && (event.sourceType === "CONTACT" || event.sourceType === "COMPANY") ? <Link className="text-[#007a8a] underline-offset-2 hover:underline" href={event.sourceType === "CONTACT" ? `/contacts/${event.sourceId}` : `/companies/${event.sourceId}`} onClick={(linkEvent) => linkEvent.stopPropagation()}>“{event.sourceLabelSnapshot}”</Link> : <span className="text-[#007a8a]">“{event.sourceLabelSnapshot}”</span>}</span><span className="block truncate text-sm text-[#516f90]">{summary(event)}</span><span className="block text-xs text-[#516f90]">{new Date(event.occurredAt).toLocaleString()}</span></span><ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>{event.action === "created" && event.afterValues ? <div className="ml-11 mt-3 grid gap-2 rounded-md bg-[#f7f9fb] p-3 text-sm sm:grid-cols-2">{Object.entries(event.afterValues).map(([key, value]) => <div key={key}><span className="text-xs text-[#516f90]">{key}</span><p className="break-words font-semibold">{format(value)}</p></div>)}</div> : null}{event.changedFields?.length ? <div className="ml-11 mt-3 overflow-x-auto rounded-md border border-[#e7edf3]"><table className="w-full text-left text-xs"><thead className="bg-[#f7f9fb] text-[#516f90]"><tr><th className="px-3 py-2">Field</th><th className="px-3 py-2">Previous</th><th className="px-3 py-2">New</th></tr></thead><tbody>{event.changedFields.map((field) => <tr className="border-t border-[#e7edf3]" key={field.field}><td className="px-3 py-2 font-semibold">{field.label}</td><td className="px-3 py-2">{format(field.previous)}</td><td className="px-3 py-2">{format(field.next)}</td></tr>)}</tbody></table></div> : null}</details>)}</div> : <p className="py-8 text-center text-sm text-[#516f90]">No activity recorded for this company.</p>}{hasMore ? <button className="mt-4 w-full rounded-md border px-4 py-2 text-sm font-semibold" type="button" disabled={loadingEvents} onClick={() => void loadEvents(false)}>{loadingEvents ? "Loading..." : "Load more"}</button> : null}</div></section>;
+  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><button className="text-sm font-semibold text-[#007a8a]" type="button" onClick={() => void loadEvents(true)}>Refresh</button></div><div className="mt-4 flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{activityTabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[minmax(0,1fr)_150px_150px_auto]"><input className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" placeholder="Search activity" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { setCursor(null); void loadEvents(true); } }} /><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={type} onChange={(event) => setType(event.target.value)}><option value="all">All activity</option><option value="COMPANY">Company</option><option value="DEAL">Deals</option><option value="CONTACT">Contacts</option><option value="TASK">Tasks</option><option value="MEETING">Meetings</option><option value="CALL">Calls</option><option value="EMAIL">Emails</option><option value="NOTE">Notes</option><option value="FILE">Files</option><option value="ASSOCIATION">Associations</option></select><select className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm" value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All sources</option><option value="USER_ACTION">User action</option><option value="IMPORT">Import</option><option value="AUTOMATION">Automation</option><option value="INTEGRATION">Integration</option><option value="SYSTEM">System</option></select><button className="rounded-md border px-3 py-2 text-sm" type="button" onClick={() => { setSearch(""); setType("all"); setSource("all"); }}>Clear</button></div></div><div className="p-4">{eventError ? <div className="rounded-md bg-red-50 p-4 text-sm text-red-700">{eventError}<button className="ml-3 font-semibold underline" type="button" onClick={() => void loadEvents(true)}>Retry</button></div> : null}{loadingEvents && !events.length ? <p className="py-8 text-center text-sm text-[#516f90]">Loading activity...</p> : events.length ? <div className="divide-y divide-[#e7edf3]">{events.map((event) => <details className="group py-4" key={event.id}><summary className="flex cursor-pointer list-none gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#eef6f6] text-xs font-bold text-[#007a8a]">{icon(event)}</span><span className="min-w-0 flex-1"><span className="block font-semibold text-[#213343]">{event.actor?.name || event.actorLabelSnapshot} {event.action} {labels[event.sourceType] ?? event.sourceType.toLowerCase()} {event.sourceId && (event.sourceType === "CONTACT" || event.sourceType === "COMPANY") ? <Link className="text-[#007a8a] underline-offset-2 hover:underline" href={event.sourceType === "CONTACT" ? `/contacts/${event.sourceId}` : `/companies/${event.sourceId}`} onClick={(linkEvent) => linkEvent.stopPropagation()}>“{event.sourceLabelSnapshot}”</Link> : <span className="text-[#007a8a]">“{event.sourceLabelSnapshot}”</span>}</span><span className="block truncate text-sm text-[#516f90]">{summary(event)}</span><span className="block text-xs text-[#516f90]">{new Date(event.occurredAt).toLocaleString()}</span></span><ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>{event.action === "created" && event.afterValues ? <div className="ml-11 mt-3 grid gap-2 rounded-md bg-[#f7f9fb] p-3 text-sm sm:grid-cols-2">{Object.entries(event.afterValues).map(([key, value]) => <div key={key}><span className="text-xs text-[#516f90]">{activityFieldLabel(key)}</span><p className="break-words font-semibold">{format(value)}</p></div>)}</div> : null}{event.changedFields?.length ? <div className="ml-11 mt-3 overflow-x-auto rounded-md border border-[#e7edf3]"><table className="w-full text-left text-xs"><thead className="bg-[#f7f9fb] text-[#516f90]"><tr><th className="px-3 py-2">Field</th><th className="px-3 py-2">Previous</th><th className="px-3 py-2">New</th></tr></thead><tbody>{event.changedFields.map((field) => <tr className="border-t border-[#e7edf3]" key={field.field}><td className="px-3 py-2 font-semibold">{activityFieldLabel(field.field, field.label)}</td><td className="px-3 py-2">{format(field.previous)}</td><td className="px-3 py-2">{format(field.next)}</td></tr>)}</tbody></table></div> : null}</details>)}</div> : <p className="py-8 text-center text-sm text-[#516f90]">No activity recorded for this company.</p>}{hasMore ? <button className="mt-4 w-full rounded-md border px-4 py-2 text-sm font-semibold" type="button" disabled={loadingEvents} onClick={() => void loadEvents(false)}>{loadingEvents ? "Loading..." : "Load more"}</button> : null}</div></section>;
 }
 
 function LegacyActivityWorkspace({ company, meetings, notes, tasks, loading, error, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
@@ -1537,7 +2005,7 @@ function TaskActivityListLegacy({ company, tasks, onCreateTask, onEditTask, onTa
   const toggle = async (task: CompanyTask) => {
     setSavingId(task.id);
     try {
-      const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) });
+      const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) });
       if (!response.ok) throw new Error("Unable to update task");
       await onTaskChange();
     } finally { setSavingId(""); }
@@ -1550,7 +2018,7 @@ function TaskActivityListLegacyStyled({ company, tasks, onCreateTask, onEditTask
   const toggle = async (task: CompanyTask) => {
     setSavingId(task.id);
     try {
-      const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) });
+      const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) });
       if (!response.ok) throw new Error("Unable to update task");
       await onTaskChange();
     } finally { setSavingId(""); }
@@ -1560,7 +2028,7 @@ function TaskActivityListLegacyStyled({ company, tasks, onCreateTask, onEditTask
 
 function TaskActivityListLegacyOptimistic({ company, tasks, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; tasks: CompanyTask[]; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [savingId, setSavingId] = useState("");
-  const toggle = async (task: CompanyTask) => { setSavingId(task.id); try { const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) }); if (!response.ok) throw new Error("Unable to update task"); await onTaskChange(); } finally { setSavingId(""); } };
+  const toggle = async (task: CompanyTask) => { setSavingId(task.id); try { const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) }); if (!response.ok) throw new Error("Unable to update task"); await onTaskChange(); } finally { setSavingId(""); } };
   const priorityStyle = (priority?: string | null) => ({ LOW: "bg-[#2563eb] text-white", MEDIUM: "bg-[#d97706] text-white", HIGH: "bg-[#ea580c] text-white", URGENT: "bg-[#dc2626] text-white" }[priority || ""] || "bg-[#64748b] text-white");
   return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div><div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${task.doneAt ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={Boolean(task.doneAt)} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${task.doneAt ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${task.doneAt ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
 }
@@ -1581,11 +2049,23 @@ function StatusDropdown({ value, disabled, onChange }: { value: string; disabled
 
 function TaskActivityList({ company, tasks, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; tasks: CompanyTask[]; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [savingId, setSavingId] = useState("");
+  const [statusError, setStatusError] = useState("");
   const statusOf = (task: CompanyTask) => task.status || (task.doneAt ? "COMPLETED" : "TODO");
-  const updateStatus = async (task: CompanyTask, status: string) => { setSavingId(task.id); try { const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }); if (!response.ok) throw new Error("Unable to update task status"); await onTaskChange(); } finally { setSavingId(""); } };
+  const updateStatus = async (task: CompanyTask, status: string) => {
+    setSavingId(task.id);
+    setStatusError("");
+    try {
+      const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ status }) });
+      const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+      if (!response.ok) throw new Error([payload?.message].flat().filter(Boolean).join(", ") || "Unable to update task status");
+      await onTaskChange();
+    } catch (caught) {
+      setStatusError(caught instanceof Error ? caught.message : "Unable to update task status");
+    } finally { setSavingId(""); }
+  };
   const toggle = async (task: CompanyTask) => { await updateStatus(task, statusOf(task) === "COMPLETED" ? "TODO" : "COMPLETED"); };
   const priorityStyle = (priority?: string | null) => ({ LOW: "bg-[#2563eb] text-white", MEDIUM: "bg-[#d97706] text-white", HIGH: "bg-[#ea580c] text-white", URGENT: "bg-[#dc2626] text-white" }[priority || ""] || "bg-[#64748b] text-white");
-  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div><div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => { const isDone = statusOf(task) === "COMPLETED"; return <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${isDone ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button,select")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={isDone} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${isDone ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${isDone ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><StatusDropdown value={statusOf(task)} disabled={savingId === task.id} onChange={(value) => void updateStatus(task, value)} /><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>; }) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
+  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div>{statusError ? <p className="mt-3 rounded-md border border-[#f5c2c7] bg-[#fdeced] px-3 py-2 text-xs font-semibold text-[#b02a37]" role="alert">{statusError}</p> : null}<div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => { const isDone = statusOf(task) === "COMPLETED"; return <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${isDone ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button,select")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={isDone} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${isDone ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${isDone ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><StatusDropdown value={statusOf(task)} disabled={savingId === task.id} onChange={(value) => void updateStatus(task, value)} /><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>; }) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
 }
 
 function plainText(value: string) {

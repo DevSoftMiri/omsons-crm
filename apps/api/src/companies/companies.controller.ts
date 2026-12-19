@@ -12,6 +12,7 @@ export class CompaniesController {
   @Get(":id") findOne(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.findOne(id, user); }
   @Patch(":id") update(@Param("id") id: string, @Body() dto: CompanyDto, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.update(id, dto, user); }
   @Get(":id/metrics") metrics(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.metrics(id, user); }
+  @Get(":id/overview") overview(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.overview(id, user); }
   @Get(":id/related") related(@Param("id") id: string, @Query() query: Record<string, string | undefined>, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.related(id, query, user); }
   @Post(":id/contacts") @UseGuards(JwtAuthGuard) addContact(@Param("id") id: string, @Body() body: Record<string, unknown>, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.addContact(id, body, user.sub, user); }
   @Get(":id/contacts") listContacts(@Param("id") id: string, @CurrentUser() user: { sub: string; roles: string[] }) { return this.service.listContacts(id, user); }

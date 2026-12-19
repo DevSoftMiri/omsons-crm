@@ -7,6 +7,9 @@ import { CompanyActivityService } from "../company-activity/company-activity.ser
 
 export const COMPANY_LIFECYCLE_STAGES = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"] as const;
 
+// Matches the stage names the deal pipeline writes for closed business.
+const CLOSED_DEAL_STAGES: string[] = ["Closed Won", "Closed Lost"];
+
 const COMPANY_TRACKED_FIELDS = [
   "name", "industry", "domainName", "website", "phone", "city", "state", "postalCode", "country",
   "numberOfEmployees", "timeZone", "description", "linkedinCompanyPage", "accountSource", "gstNumber",
@@ -196,6 +199,107 @@ export class CompaniesService {
     ]);
     const pipeline = await this.prisma.deal.aggregate({ where: { companyId: id, stage: { notIn: ["Closed Won", "Closed Lost"] } }, _sum: { amount: true } });
     return { contacts, activeLeads: leads, openDeals: deals, pipelineAmount: pipeline._sum.amount ?? 0, recentActivities: activities, subCompanies };
+  }
+
+  /**
+   * Everything the account Overview dashboard needs.
+   * Counts are folded into two grouped queries and one filtered relation count rather
+   * than one query per figure, and the whole batch goes through `$transaction`, which
+   * runs it on a single pooled connection: the shared Postgres pool is only 15 sessions,
+   * and a parallel fan-out here opens one connection per query and starves the rest of
+   * the API. Related owners/assignees come back through `select`, never per row, so
+   * there is no N+1. Row visibility mirrors each module's own list endpoint, so a count
+   * on Overview always agrees with the tab the user lands on after clicking through.
+   */
+  async overview(id: string, user: AccessUser) {
+    // The same rule findOne applies, without its contact/deal includes or audit lookup.
+    const access = await this.prisma.company.findUnique({ where: { id }, select: { id: true, ownerId: true, createdById: true } });
+    if (!access || (!canAccessOwner(user, access.ownerId) && access.createdById !== user.sub)) throw new NotFoundException("Company not found");
+    const owners = visibleOwnerIds(user);
+    const now = new Date();
+    const ownedByVisible = { ownerId: { in: owners } };
+    const assignedToVisible = { assigneeId: { in: owners } };
+    const openStages = { stage: { notIn: CLOSED_DEAL_STAGES } };
+    const personName = { select: { id: true, name: true } };
+    const amount = (value: unknown) => Number(value ?? 0);
+    const fullName = (person?: { firstName: string; lastName: string | null } | null) => person ? `${person.firstName} ${person.lastName ?? ""}`.trim() : null;
+
+    // One connection, one batch: `$transaction` runs these in order on the same session.
+    const [
+      relationCounts, dealGroups, taskGroups,
+      openDealItems, overdueTasks, taskItems, upcomingMeetings,
+      contactItems, meetingItems, noteItems, callItems, emailItems
+    ] = await this.prisma.$transaction([
+      this.prisma.company.findUnique({
+        where: { id },
+        select: { _count: { select: {
+          contacts: { where: ownedByVisible },
+          meetings: { where: ownedByVisible },
+          notes: { where: { authorId: user.sub } },
+          calls: true,
+          emails: true
+        } } }
+      }),
+      this.prisma.deal.groupBy({ by: ["stage"], where: { companyId: id, ...ownedByVisible }, orderBy: { stage: "asc" }, _count: { _all: true }, _sum: { amount: true } }),
+      this.prisma.task.groupBy({ by: ["status"], where: { companyId: id, ...assignedToVisible }, orderBy: { status: "asc" }, _count: { _all: true } }),
+      this.prisma.deal.findMany({ where: { companyId: id, ...ownedByVisible, ...openStages }, orderBy: [{ amount: "desc" }, { createdAt: "desc" }], take: 5, select: { id: true, name: true, stage: true, pipeline: true, amount: true, closeDate: true, owner: personName } }),
+      this.prisma.task.findMany({ where: { companyId: id, ...assignedToVisible, status: { not: "COMPLETED" }, dueAt: { lt: now } }, orderBy: { dueAt: "asc" }, take: 5, select: { id: true, title: true, dueAt: true, priority: true, status: true, taskType: true, assignee: personName } }),
+      this.prisma.task.findMany({ where: { companyId: id, ...assignedToVisible }, orderBy: [{ status: "asc" }, { dueAt: "asc" }], take: 5, select: { id: true, title: true, dueAt: true, status: true, priority: true, assignee: personName } }),
+      this.prisma.meeting.findMany({ where: { companyId: id, ...ownedByVisible, activityAt: { gte: now } }, orderBy: { activityAt: "asc" }, take: 5, select: { id: true, name: true, activityAt: true, type: true, location: true, owner: personName } }),
+      this.prisma.contact.findMany({ where: { companyId: id, ...ownedByVisible }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, firstName: true, lastName: true, title: true, lifecycleStage: true, createdAt: true, owner: personName } }),
+      this.prisma.meeting.findMany({ where: { companyId: id, ...ownedByVisible }, orderBy: { activityAt: "desc" }, take: 5, select: { id: true, name: true, activityAt: true, type: true, outcome: true, owner: personName } }),
+      this.prisma.note.findMany({ where: { companyId: id, authorId: user.sub }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, title: true, body: true, createdAt: true, author: personName } }),
+      this.prisma.call.findMany({ where: { companyId: id }, orderBy: [{ activityAt: "desc" }, { id: "desc" }], take: 5, select: { id: true, outcome: true, direction: true, activityAt: true, actor: personName, contact: { select: { id: true, firstName: true, lastName: true } } } }),
+      this.prisma.email.findMany({ where: { companyId: id }, orderBy: [{ activityAt: "desc" }, { id: "desc" }], take: 5, select: { id: true, subject: true, direction: true, status: true, activityAt: true, actor: personName, contact: { select: { id: true, firstName: true, lastName: true } } } })
+    ]);
+    const activity = await this.companyActivity.list(id, { limit: "7" }, user);
+    const counts = relationCounts?._count ?? { contacts: 0, meetings: 0, notes: 0, calls: 0, emails: 0 };
+    // `$transaction` erases groupBy's per-call payload inference, so the rows are named here.
+    const stageGroups = dealGroups as unknown as Array<{ stage: string; _count: { _all: number }; _sum: { amount: unknown } }>;
+    const statusGroups = taskGroups as unknown as Array<{ status: string; _count: { _all: number } }>;
+    const dealTotals = { count: 0, openCount: 0, openValue: 0, wonCount: 0, wonValue: 0, lostCount: 0, lostValue: 0 };
+    for (const group of stageGroups) {
+      const groupCount = group._count._all;
+      const groupValue = amount(group._sum.amount);
+      dealTotals.count += groupCount;
+      if (group.stage === "Closed Won") { dealTotals.wonCount += groupCount; dealTotals.wonValue += groupValue; }
+      else if (group.stage === "Closed Lost") { dealTotals.lostCount += groupCount; dealTotals.lostValue += groupValue; }
+      else { dealTotals.openCount += groupCount; dealTotals.openValue += groupValue; }
+    }
+    const taskCount = statusGroups.reduce((total, group) => total + group._count._all, 0);
+    const openTaskCount = statusGroups.filter((group) => group.status !== "COMPLETED").reduce((total, group) => total + group._count._all, 0);
+
+    return {
+      metrics: {
+        deals: dealTotals.count,
+        contacts: counts.contacts,
+        openTasks: openTaskCount,
+        meetings: counts.meetings
+      },
+      deals: {
+        openCount: dealTotals.openCount,
+        openValue: dealTotals.openValue,
+        wonCount: dealTotals.wonCount,
+        wonValue: dealTotals.wonValue,
+        lostCount: dealTotals.lostCount,
+        lostValue: dealTotals.lostValue,
+        open: openDealItems.map((deal) => ({ ...deal, amount: deal.amount == null ? null : amount(deal.amount) }))
+      },
+      overdueTasks,
+      upcomingMeetings,
+      records: {
+        contacts: { count: counts.contacts, items: contactItems.map((contact) => ({ id: contact.id, title: fullName(contact) || "Unnamed contact", subtitle: contact.title, owner: contact.owner?.name ?? null, date: contact.createdAt, status: contact.lifecycleStage })) },
+        deals: { count: dealTotals.count, items: openDealItems.map((deal) => ({ id: deal.id, title: deal.name, subtitle: deal.amount == null ? null : `${amount(deal.amount)}`, owner: deal.owner?.name ?? null, date: deal.closeDate, status: deal.stage })) },
+        tasks: { count: taskCount, items: taskItems.map((task) => ({ id: task.id, title: task.title, subtitle: task.priority ? `${task.priority} priority` : null, owner: task.assignee?.name ?? null, date: task.dueAt, status: task.status })) },
+        meetings: { count: counts.meetings, items: meetingItems.map((meeting) => ({ id: meeting.id, title: meeting.name, subtitle: meeting.type, owner: meeting.owner?.name ?? null, date: meeting.activityAt, status: meeting.outcome })) },
+        notes: { count: counts.notes, items: noteItems.map((note) => ({ id: note.id, title: note.title || "Note", subtitle: note.body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) || null, owner: note.author?.name ?? null, date: note.createdAt, status: null })) },
+        calls: { count: counts.calls, items: callItems.map((call) => ({ id: call.id, title: `${call.direction === "OUTBOUND" ? "Outbound" : "Inbound"} call${fullName(call.contact) ? ` with ${fullName(call.contact)}` : ""}`, subtitle: null, owner: call.actor?.name ?? null, date: call.activityAt, status: call.outcome })) },
+        emails: { count: counts.emails, items: emailItems.map((email) => ({ id: email.id, title: email.subject, subtitle: fullName(email.contact), owner: email.actor?.name ?? null, date: email.activityAt, status: email.status })) },
+        // FileAsset has no company relation in the schema yet, so account files are not tracked.
+        files: { count: 0, items: [] as Array<never>, unsupported: true }
+      },
+      activity: activity.items
+    };
   }
 
   async related(id: string, query: Record<string, string | undefined>, user: AccessUser) {

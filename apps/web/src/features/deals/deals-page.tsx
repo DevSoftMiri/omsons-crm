@@ -28,6 +28,7 @@ import {
   Mail,
   PhoneCall,
   CalendarPlus,
+  X,
 } from 'lucide-react';
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -182,6 +183,7 @@ export function DealsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [activeProperty, setActiveProperty] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealName, setDealName] = useState('');
   const [dealAmount, setDealAmount] = useState('');
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
@@ -648,6 +650,7 @@ export function DealsPage() {
               onDealUpdated={() => loadDeals(selectedPipeline?.name)}
               stages={selectedPipeline?.stages ?? []}
               onDealWon={() => setConfettiKey((key) => key + 1)}
+              onEditDeal={(deal) => setEditingDeal(deal)}
             />
           ) : (
             <DealsTableEmpty deals={sortedDeals} />
@@ -747,6 +750,7 @@ export function DealsPage() {
           }}
         />
       ) : null}
+      {editingDeal ? <DealEditModal deal={editingDeal} pipelines={pipelines} companies={companies} contacts={activityContacts} onClose={() => setEditingDeal(null)} onSaved={async () => { setEditingDeal(null); await loadDeals(selectedPipeline?.name); }} /> : null}
       {activityForm === 'task' && activityDeal?.company ? (
         <TaskFormModal
           company={{
@@ -1650,6 +1654,7 @@ function DealsBoard({
   onDealsChange,
   onDealUpdated,
   onDealWon,
+  onEditDeal,
   stages: pipelineStages,
 }: {
   onCreateDeal: () => void;
@@ -1662,6 +1667,7 @@ function DealsBoard({
   onDealsChange: (deals: Deal[]) => void;
   onDealUpdated?: () => void | Promise<void>;
   onDealWon?: () => void;
+  onEditDeal: (deal: Deal) => void;
   stages: PipelineStage[];
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
@@ -1855,6 +1861,7 @@ function DealsBoard({
                       onCreateCall={() => onCreateCall(deal)}
                       onCreateEmail={() => onCreateEmail(deal)}
                       onCreateMeeting={() => onCreateMeeting(deal)}
+                      onDoubleClick={() => onEditDeal(deal)}
                       onDragStart={(event) => {
                         event.dataTransfer.setData('deal-id', deal.id);
                         const preview = event.currentTarget.cloneNode(
@@ -2352,6 +2359,17 @@ function DealFieldTooltip({
   );
 }
 
+function DealEditModal({ deal, pipelines, companies, contacts, onClose, onSaved }: { deal: Deal; pipelines: Pipeline[]; companies: CompanyOption[]; contacts: MeetingOption[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [form, setForm] = useState({ name: deal.name, amount: deal.amount == null ? '' : String(deal.amount), companyId: deal.company?.id ?? '', contactId: deal.contact?.id ?? '', stage: deal.stage, closeDate: deal.closeDate ? deal.closeDate.slice(0, 10) : '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const stages = pipelines.flatMap((pipeline) => pipeline.stages ?? []).filter((stage, index, list) => list.findIndex((item) => item.name === stage.name) === index);
+  const update = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); setSaving(true); setError(''); try { const response = await fetch(`${API_URL}/deals/${deal.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: form.name.trim(), amount: form.amount === '' ? null : Number(form.amount), companyId: form.companyId || null, contactId: form.contactId || null, stage: form.stage, closeDate: form.closeDate || null }) }); if (!response.ok) throw new Error(await response.text() || 'Unable to update lead'); await onSaved(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to update lead'); } finally { setSaving(false); } };
+  const input = 'mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm';
+  return <div className="fixed inset-0 z-[100] grid place-items-center bg-black/30 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Edit lead</h2><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold sm:col-span-2">Lead name<input className={input} required value={form.name} onChange={(event) => update('name', event.target.value)} /></label><label className="text-sm font-semibold">Amount<input className={input} type="number" min="0" value={form.amount} onChange={(event) => update('amount', event.target.value)} /></label><label className="text-sm font-semibold">Close date<input className={input} type="date" value={form.closeDate} onChange={(event) => update('closeDate', event.target.value)} /></label><label className="text-sm font-semibold">Company<select className={input} value={form.companyId} onChange={(event) => update('companyId', event.target.value)}><option value="">No company</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label><label className="text-sm font-semibold">Contact<select className={input} value={form.contactId} onChange={(event) => update('contactId', event.target.value)}><option value="">No contact</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName ?? ''}</option>)}</select></label><label className="text-sm font-semibold sm:col-span-2">Stage<select className={input} value={form.stage} onChange={(event) => update('stage', event.target.value)}>{stages.length ? stages.map((stage) => <option key={stage.name} value={stage.name}>{stage.name}</option>) : <option value={form.stage}>{form.stage}</option>}</select></label></div>{error ? <p className="mt-4 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p> : null}<div className="mt-6 flex justify-end gap-2"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-5 py-2 font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? 'Saving...' : 'Save changes'}</button></div></form></div>;
+}
+
 function DealCard({
   companyName,
   ownerName,
@@ -2368,6 +2386,7 @@ function DealCard({
   onCreateCall,
   onCreateEmail,
   onCreateMeeting,
+  onDoubleClick,
 }: {
   companyName: string;
   ownerName: string;
@@ -2384,6 +2403,7 @@ function DealCard({
   onCreateCall: () => void;
   onCreateEmail: () => void;
   onCreateMeeting: () => void;
+  onDoubleClick: () => void;
 }) {
   const [activityOpen, setActivityOpen] = useState(false);
   const [activityPosition, setActivityPosition] = useState({
@@ -2527,6 +2547,7 @@ function DealCard({
       className="group relative mt-2 cursor-grab rounded-xl border-2 border-[#4da3ff] bg-[#e8f6ff] p-2.5 text-xs text-[#213343] shadow-sm transition hover:border-[#1683ff] active:cursor-grabbing [&>p:nth-of-type(n+2)]:hidden"
       draggable
       onDragStart={onDragStart}
+      onDoubleClick={onDoubleClick}
     >
       <h3
         className="truncate text-sm font-bold text-[#006b70]"
