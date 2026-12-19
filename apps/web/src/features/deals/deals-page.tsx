@@ -452,7 +452,7 @@ export function DealsPage() {
             >
               <span className="inline-flex items-center gap-2">
                 <Table2 className="h-4 w-4" />
-                All deals
+                All leads
               </span>
             </button>
             <button
@@ -463,7 +463,7 @@ export function DealsPage() {
             >
               <span className="inline-flex items-center gap-2">
                 <Table2 className="h-4 w-4" />
-                My deals
+                My leads
               </span>
             </button>
             <button

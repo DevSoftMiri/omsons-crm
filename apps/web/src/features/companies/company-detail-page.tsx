@@ -275,7 +275,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
             {activeTab === "Activities" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <ActivityWorkspace company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
+                <ActivityWorkspace company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onOpenNote={() => setNoteModalOpen(true)} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -625,10 +625,9 @@ function PlaceholderTab({ title }: { title: string }) {
 
 function CreateNoteModal({ company, users, onClose, onSaved }: { company: CompanyRecord; users: Array<{ id: string; name: string }>; onClose: () => void; onSaved: () => Promise<void> }) {
   const editorRef = useRef<HTMLDivElement>(null);
+  const selectionRef = useRef<Range | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [followUpType, setFollowUpType] = useState("TASK");
   const [followUpTitle, setFollowUpTitle] = useState("");
@@ -636,14 +635,49 @@ function CreateNoteModal({ company, users, onClose, onSaved }: { company: Compan
   const [dueAt, setDueAt] = useState(() => currentLocalDateTimeInput(2 * 86400000));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { void fetch(`${API_URL}/meetings?companyId=${encodeURIComponent(company.id)}&limit=100`, { cache: "no-store" }).then((response) => response.json()).then((payload: { data?: Meeting[] }) => setMeetings(payload.data ?? [])).catch(() => setError("Unable to load existing activities")); }, [company.id]);
+  const [activeFormat, setActiveFormat] = useState({ bold: false, italic: false, underline: false, strikeThrough: false, insertUnorderedList: false, insertOrderedList: false, blockquote: false });
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !saving) onClose(); }; document.addEventListener("keydown", onKey); return () => document.removeEventListener("keydown", onKey); }, [onClose, saving]);
-  const applyFormat = (command: string, value?: string) => { const selection = window.getSelection(); if (!selection?.rangeCount) return; if (command === "link") { const url = window.prompt("Link URL", "https://"); if (!url) return; const anchor = document.createElement("a"); anchor.href = url; anchor.target = "_blank"; anchor.rel = "noreferrer"; const range = selection.getRangeAt(0); try { range.surroundContents(anchor); } catch { anchor.textContent = range.toString(); range.deleteContents(); range.insertNode(anchor); } } else if (command === "heading") { const range = selection.getRangeAt(0); const block = range.commonAncestorContainer.parentElement?.closest("p,div,h1,h2,h3") ?? range.commonAncestorContainer.parentElement; if (block) { const heading = document.createElement(value || "h2"); heading.innerHTML = block.innerHTML; block.replaceWith(heading); } } else if (command === "bullet" || command === "number") { const list = document.createElement(command === "bullet" ? "ul" : "ol"); list.className = "ml-6 list-disc"; const item = document.createElement("li"); item.innerHTML = selection.toString() || "List item"; list.appendChild(item); const range = selection.getRangeAt(0); range.deleteContents(); range.insertNode(list); } else { const tag = command === "bold" ? "strong" : command === "italic" ? "em" : command === "underline" ? "u" : "s"; const range = selection.getRangeAt(0); const node = document.createElement(tag); node.textContent = selection.toString(); range.deleteContents(); range.insertNode(node); } editorRef.current?.focus(); setBody(editorRef.current?.innerHTML ?? ""); };
+  const rememberSelection = () => { const selection = window.getSelection(); if (selection?.rangeCount && editorRef.current?.contains(selection.anchorNode)) selectionRef.current = selection.getRangeAt(0).cloneRange(); };
+  const refreshFormat = () => {
+    try {
+      setActiveFormat({
+        bold: document.queryCommandState("bold"),
+        italic: document.queryCommandState("italic"),
+        underline: document.queryCommandState("underline"),
+        strikeThrough: document.queryCommandState("strikeThrough"),
+        insertUnorderedList: document.queryCommandState("insertUnorderedList"),
+        insertOrderedList: document.queryCommandState("insertOrderedList"),
+        blockquote: document.queryCommandValue("formatBlock").toLowerCase() === "blockquote",
+      });
+    } catch {
+      // Unsupported in this browser; leave previous state as-is.
+    }
+    rememberSelection();
+  };
+  const applyFormat = (command: string, value?: string) => {
+    editorRef.current?.focus();
+    const selection = window.getSelection();
+    if (selectionRef.current && selection) { selection.removeAllRanges(); selection.addRange(selectionRef.current); }
+    try {
+      if (command === "link") {
+        const url = window.prompt("Link URL", "https://");
+        if (!url) return;
+        document.execCommand("createLink", false, url);
+      } else {
+        document.execCommand(command, false, value);
+      }
+    } catch {
+      // Unsupported browser commands are ignored.
+    }
+    if (editorRef.current) setBody(editorRef.current.innerHTML);
+    refreshFormat();
+  };
+  const isFormatActive = (command: string, value?: string) => command === "formatBlock" ? (value === "blockquote" ? activeFormat.blockquote : false) : command in activeFormat ? activeFormat[command as keyof typeof activeFormat] : false;
   const plainBody = body.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
-  const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!plainBody) { setError("Note content is required"); return; } setSaving(true); setError(""); try { const response = await fetch(`${API_URL}/notes`, { method: "POST", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ title, body, companyId: company.id, links: selected.map((id) => ({ id, kind: "MEETING" })), followUp: followUp ? { enabled: true, title: followUpTitle || title || plainBody.slice(0, 80), type: followUpType, dueAt, ownerId } : undefined }) }); if (!response.ok) { const payload = await response.json().catch(() => null) as { message?: string } | null; throw new Error(payload?.message || "Unable to create note"); } await onSaved(); } catch (submitError) { setError(submitError instanceof Error ? submitError.message : "Unable to create note"); } finally { setSaving(false); } };
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!plainBody) { setError("Note content is required"); return; } setSaving(true); setError(""); try { const response = await fetch(`${API_URL}/notes`, { method: "POST", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ title, body, companyId: company.id, followUp: followUp ? { enabled: true, title: followUpTitle || title || plainBody.slice(0, 80), type: followUpType, dueAt, ownerId } : undefined }) }); if (!response.ok) { const payload = await response.json().catch(() => null) as { message?: string } | null; throw new Error(payload?.message || "Unable to create note"); } await onSaved(); } catch (submitError) { setError(submitError instanceof Error ? submitError.message : "Unable to create note"); } finally { setSaving(false); } };
   const presets = [{ label: "In 2 business days", days: 2 }, { label: "In 3 business days", days: 3 }, { label: "In 1 week", days: 5 }, { label: "In 2 weeks", days: 10 }, { label: "In 1 month", days: 22 }];
   const businessDate = (days: number) => { const date = new Date(); let added = 0; while (added < days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } return date.toLocaleDateString(); };
-  return <div className="fixed inset-0 z-[110] grid place-items-center bg-[#111827]/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><form className="flex max-h-[92vh] w-full max-w-[850px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onSubmit={submit}><div className="flex items-center justify-between border-b border-[#dbe4ed] px-5 py-4"><h2 className="text-lg font-bold text-[#213343]">Create note</h2><button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#8293a6]">Note title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-normal text-[#213343]" placeholder="Enter a note title" value={title} onChange={(event) => { setTitle(event.target.value); if (!followUpTitle) setFollowUpTitle(event.target.value); }} /></label><label className="text-xs font-semibold text-[#8293a6]">Account<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-3 py-2 text-sm font-normal text-[#213343]" value={company.name} readOnly /></label></div><label className="mt-4 block text-xs font-semibold text-[#8293a6]">Note<div className="mt-1 overflow-hidden rounded-md border border-[#cbd6e2]"><div className="flex flex-wrap gap-1 border-b border-[#dbe4ed] bg-[#f7f9fb] p-2">{[["Paragraph", "heading", "p"], ["B", "bold"], ["I", "italic"], ["U", "underline"], ["S", "strike"], ["€ List", "bullet"], ["1. List", "number"], ["Quote", "heading", "blockquote"], ["Link", "link"]].map(([label, command, value]) => <button key={`${label}-${command}`} type="button" className="rounded px-2 py-1 text-xs font-semibold text-[#213343] hover:bg-white" aria-label={label} onClick={() => applyFormat(command, value)}>{label}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Note content" data-placeholder="Start typing your company notes€¦" className="min-h-40 p-4 text-sm font-normal text-[#213343] outline-none empty:before:text-[#9aaabd] empty:before:content-[attr(data-placeholder)]" onInput={(event) => setBody(event.currentTarget.innerHTML)} /></div></label><p className="mt-2 text-[11px] text-[#8293a6]">Write paragraphs, bullet points, numbered lists, or a mix of formats.</p><div className="mt-5"><div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#213343]">Associated with <span className="rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-2 py-1 text-xs">–§ {company.name}</span><span className="text-xs text-[#007a8a]">+ Link existing activity</span></div><div className="mt-2 flex flex-wrap gap-2">{meetings.map((meeting) => <label className="inline-flex items-center gap-1 rounded-full border border-[#cbd6e2] px-2 py-1 text-xs" key={meeting.id}><input type="checkbox" checked={selected.includes(meeting.id)} onChange={() => setSelected((current) => current.includes(meeting.id) ? current.filter((id) => id !== meeting.id) : [...current, meeting.id])} />{meeting.name}</label>)}</div>{!meetings.length ? <p className="mt-2 text-xs text-[#8293a6]">No existing meetings found for this company.</p> : null}</div><label className="mt-5 flex items-center gap-2 border-t border-[#e7edf3] pt-4 text-sm text-[#213343]"><input type="checkbox" checked={followUp} onChange={(event) => setFollowUp(event.target.checked)} />Create a follow-up activity</label>{followUp ? <div className="mt-3 grid gap-3 rounded-lg bg-[#f7f9fb] p-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#516f90]">Activity type<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpType} onChange={(event) => setFollowUpType(event.target.value)}><option value="TASK">To-do</option><option value="CALL">Call</option><option value="EMAIL">Email</option></select></label><label className="text-xs font-semibold text-[#516f90]">Assigned to<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={ownerId} onChange={(event) => setOwnerId(event.target.value)}><option value="">No owner</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="text-xs font-semibold text-[#516f90] sm:col-span-2">Follow-up title<input className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpTitle || title} onChange={(event) => setFollowUpTitle(event.target.value)} /></label><div className="sm:col-span-2"><p className="text-xs font-semibold text-[#516f90]">Follow-up date and time</p><div className="mt-1 flex flex-wrap gap-2">{presets.map((preset) => <button type="button" key={preset.label} className="rounded border px-2 py-1 text-xs" onClick={() => { const date = new Date(); let added = 0; while (added < preset.days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } setDueAt(date.toISOString().slice(0, 16)); }}>{preset.label} ({businessDate(preset.days)})</button>)}<input className="rounded border px-2 py-1 text-sm" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></div></div></div> : null}{error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}</div><div className="flex justify-end gap-3 border-t border-[#dbe4ed] px-5 py-4"><button type="button" className="rounded-md border border-[#cbd6e2] px-4 py-2 text-sm" onClick={onClose}>Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#007a83] px-5 py-2 text-sm font-semibold text-white">{saving ? "Creating..." : "Create note"}</button></div></form></div>;
+  return <div className="fixed inset-0 z-[110] grid place-items-center bg-[#111827]/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><form className="flex max-h-[92vh] w-full max-w-[850px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onSubmit={submit}><div className="flex items-center justify-between border-b border-[#dbe4ed] px-5 py-4"><h2 className="text-lg font-bold text-[#213343]">Create note</h2><button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#8293a6]">Note title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-normal text-[#213343]" placeholder="Enter a note title" value={title} onChange={(event) => { setTitle(event.target.value); if (!followUpTitle) setFollowUpTitle(event.target.value); }} /></label><label className="text-xs font-semibold text-[#8293a6]">Account<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-3 py-2 text-sm font-normal text-[#213343]" value={company.name} readOnly /></label></div><label className="mt-4 block text-xs font-semibold text-[#8293a6]">Note<div className="mt-1 overflow-hidden rounded-md border border-[#cbd6e2]"><div className="flex flex-wrap gap-1 border-b border-[#dbe4ed] bg-[#f7f9fb] p-2">{[["Paragraph", "formatBlock", "p"], ["B", "bold"], ["I", "italic"], ["U", "underline"], ["S", "strikeThrough"], ["\u2022 List", "insertUnorderedList"], ["1. List", "insertOrderedList"], ["Quote", "formatBlock", "blockquote"], ["Link", "link"]].map(([label, command, value]) => <button key={`${label}-${command}`} type="button" className={`rounded px-2 py-1 text-xs font-semibold ${isFormatActive(command, value) ? "bg-[#007a8a] text-white" : "text-[#213343] hover:bg-white"}`} aria-pressed={isFormatActive(command, value)} aria-label={label} onClick={() => applyFormat(command, value)}>{label}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Note content" data-placeholder="Start typing your company notes..." className="min-h-40 p-4 text-sm font-normal text-[#213343] outline-none empty:before:text-[#9aaabd] empty:before:content-[attr(data-placeholder)]" onInput={(event) => setBody(event.currentTarget.innerHTML)} onFocus={refreshFormat} onMouseUp={refreshFormat} onKeyUp={refreshFormat} /></div></label><p className="mt-2 text-[11px] text-[#8293a6]">Write paragraphs, bullet points, numbered lists, or a mix of formats.</p><label className="mt-5 flex items-center gap-2 border-t border-[#e7edf3] pt-4 text-sm text-[#213343]"><input type="checkbox" checked={followUp} onChange={(event) => setFollowUp(event.target.checked)} />Create a follow-up activity</label>{followUp ? <div className="mt-3 grid gap-3 rounded-lg bg-[#f7f9fb] p-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#516f90]">Activity type<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpType} onChange={(event) => setFollowUpType(event.target.value)}><option value="TASK">To-do</option><option value="CALL">Call</option><option value="EMAIL">Email</option></select></label><label className="text-xs font-semibold text-[#516f90]">Assigned to<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={ownerId} onChange={(event) => setOwnerId(event.target.value)}><option value="">No owner</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="text-xs font-semibold text-[#516f90] sm:col-span-2">Follow-up title<input className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpTitle || title} onChange={(event) => setFollowUpTitle(event.target.value)} /></label><div className="sm:col-span-2"><p className="text-xs font-semibold text-[#516f90]">Follow-up date and time</p><div className="mt-1 flex flex-wrap gap-2">{presets.map((preset) => <button type="button" key={preset.label} className="rounded border px-2 py-1 text-xs" onClick={() => { const date = new Date(); let added = 0; while (added < preset.days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } setDueAt(date.toISOString().slice(0, 16)); }}>{preset.label} ({businessDate(preset.days)})</button>)}<input className="rounded border px-2 py-1 text-sm" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></div></div></div> : null}{error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}</div><div className="flex justify-end gap-3 border-t border-[#dbe4ed] px-5 py-4"><button type="button" className="rounded-md border border-[#cbd6e2] px-4 py-2 text-sm" onClick={onClose}>Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#007a83] px-5 py-2 text-sm font-semibold text-white">{saving ? "Creating..." : "Create note"}</button></div></form></div>;
 }
 
 function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMeeting, onOpenCall, onOpenTask, onOpenNote, onAccountInformationExpandedChange }: { compact: boolean; company: CompanyRecord | null; companies: CompanyRecord[]; users: Array<{ id: string; name: string }>; onRefresh: () => Promise<void>; onOpenMeeting: () => void; onOpenCall: () => void; onOpenTask: () => void; onOpenNote: () => void; onAccountInformationExpandedChange: (expanded: boolean) => void }) {
@@ -1167,6 +1201,99 @@ function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setT
   </section>;
 }
 
+type MergedNote = { id: string; kind: "Note" | "Call" | "Task"; title: string; body: string; date: string; meta: string };
+
+function NotesActivityView({ company, notes, calls, tasks, onOpenNote, type, setType }: { company: CompanyRecord | null; notes: CompanyNote[]; calls: CompanyCall[]; tasks: CompanyTask[]; onOpenNote: () => void; type: string; setType: (value: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [allCollapsed, setAllCollapsed] = useState(false);
+  const filterRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [filtersOpen]);
+  const merged: MergedNote[] = [
+    ...notes.map((note) => ({ id: `note-${note.id}`, kind: "Note" as const, title: note.title || "Note", body: note.body, date: note.createdAt, meta: "Note" })),
+    ...calls.filter((call) => plainText(call.notes ?? "")).map((call) => ({ id: `call-${call.id}`, kind: "Call" as const, title: call.contact ? `Call with ${call.contact.firstName} ${call.contact.lastName ?? ""}`.trim() : `Call with ${company?.name ?? "this account"}`, body: call.notes ?? "", date: call.activityAt, meta: "Call note" })),
+    ...tasks.filter((task) => plainText(task.notes ?? "")).map((task) => ({ id: `task-${task.id}`, kind: "Task" as const, title: task.title, body: task.notes ?? "", date: task.dueAt ?? new Date(0).toISOString(), meta: "Task note" })),
+  ].sort((left, right) => new Date(right.date).getTime() - new Date(left.date).getTime());
+  const term = search.trim().toLowerCase();
+  const visible = merged.filter((item) => {
+    const haystack = `${item.title} ${plainText(item.body)}`.toLowerCase();
+    return (!term || haystack.includes(term)) && (kindFilter === "all" || item.kind === kindFilter);
+  });
+  const activeFilters = kindFilter === "all" ? 0 : 1;
+  const isCollapsed = (id: string) => collapsed[id] ?? allCollapsed;
+  const toggleAll = () => { const next = !allCollapsed; setAllCollapsed(next); setCollapsed({}); };
+  const toggleOne = (id: string) => setCollapsed((current) => ({ ...current, [id]: !isCollapsed(id) }));
+  const pill = "inline-flex items-center gap-2 rounded-full border border-[#cbd6e2] bg-white px-5 py-2 text-sm font-semibold text-[#213343] transition hover:border-[#8da4b8] hover:bg-[#f7f9fb]";
+  const kindTone = (kind: MergedNote["kind"]) => kind === "Call" ? "bg-[#eef6f6] text-[#007a8a]" : kind === "Task" ? "bg-[#fff3e0] text-[#e65100]" : "bg-[#eaf3ff] text-[#1565c0]";
+  return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
+    <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
+    <div className="rounded-b-xl bg-[#f5f6f7] p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex h-10 w-64 items-center gap-2 rounded-full border border-[#9fb3c8] bg-white px-4">
+          <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
+          <input className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search notes" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4 text-[#516f90]" /></button> : null}
+        </label>
+        <button type="button" className="text-sm font-semibold text-[#213343] hover:text-[#007a8a]" onClick={toggleAll}>{allCollapsed ? "Expand all" : "Collapse all"} <ChevronDown className={`inline h-4 w-4 transition ${allCollapsed ? "-rotate-90" : ""}`} /></button>
+      </div>
+      <div ref={filterRef} className="relative mt-3 flex flex-wrap justify-end gap-3">
+        <button type="button" className={`${pill} ${activeFilters ? "border-[#007a8a] text-[#007a8a]" : ""}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          <SlidersHorizontal className="h-4 w-4" />Filters{activeFilters ? <span className="rounded-full bg-[#007a8a] px-1.5 text-xs font-bold text-white">{activeFilters}</span> : null}
+        </button>
+        <button type="button" onClick={onOpenNote} className={pill}><Plus className="h-4 w-4" />Add note</button>
+        {filtersOpen ? <div className="absolute right-0 top-12 z-20 w-72 rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-lg">
+          <label className="block text-xs font-semibold text-[#516f90]">Note source
+            <select className="mt-1 w-full rounded-md border border-[#cbd6e2] px-2 py-2 text-sm text-[#213343]" value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>
+              <option value="all">All sources</option>
+              <option value="Note">Notes</option>
+              <option value="Call">Call notes</option>
+              <option value="Task">Task notes</option>
+            </select>
+          </label>
+          <div className="mt-4 flex justify-between">
+            <button type="button" className="text-sm font-semibold text-[#516f90]" onClick={() => setKindFilter("all")}>Clear</button>
+            <button type="button" className="rounded-md bg-[#005b5d] px-4 py-2 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Done</button>
+          </div>
+        </div> : null}
+      </div>
+      {merged.length ? <p className="mt-4 text-sm text-[#516f90]">Showing {visible.length} of {merged.length} {merged.length === 1 ? "note" : "notes"}</p> : null}
+      {visible.length ? <div className="mt-3 space-y-3">{visible.map((item) => {
+        const collapsedCard = isCollapsed(item.id);
+        return <article className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm" key={item.id}>
+          <button type="button" className="flex w-full items-start gap-3 p-4 text-left" onClick={() => toggleOne(item.id)} aria-expanded={!collapsedCard}>
+            <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${kindTone(item.kind)}`}><MessageSquarePlus className="h-4 w-4" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold text-[#213343]">{item.title}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#516f90]">
+                <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{item.meta}</span>
+                <span>{new Date(item.date).toLocaleString()}</span>
+              </span>
+            </span>
+            <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#516f90] transition ${collapsedCard ? "-rotate-90" : ""}`} />
+          </button>
+          {!collapsedCard ? <div className="border-t border-[#e7edf3] px-4 py-3">
+            {plainText(item.body) ? <div className="prose prose-sm mt-2 max-w-none break-words text-sm text-[#213343]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(item.body) }} /> : <p className="mt-2 text-sm italic text-[#8293a6]">No note content was recorded.</p>}
+          </div> : null}
+        </article>;
+      })}</div> : <div className="py-14 text-center">
+        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-[#fff1ec] text-[#ff5c35]"><MessageSquarePlus className="h-8 w-8" /></div>
+        <p className="mt-5 text-lg font-semibold text-[#343a40]">{merged.length ? "No notes match these filters." : "No notes logged yet."}</p>
+        <p className="mt-1 text-sm text-[#516f90]">{merged.length ? "Try clearing the search or filters." : `Add a note, or log a call or task with details, to build ${company?.name ?? "this account"}'s notes history.`}</p>
+        {merged.length ? null : <button type="button" className="mt-5 rounded-full bg-[#005b5d] px-6 py-3 text-sm font-bold text-white" onClick={onOpenNote}>Add note</button>}
+      </div>}
+    </div>
+  </section>;
+}
+
 function threadKey(subject: string) {
   return subject.replace(/^(\s*(re|fwd|fw)\s*:\s*)+/i, "").trim().toLowerCase();
 }
@@ -1289,7 +1416,7 @@ function ActivityCategoryBar({ type, setType }: { type: string; setType: (value:
   return <div className="flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{tabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div>;
 }
 
-function ActivityWorkspace({ company, meetings, calls, emails, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onCreateTask, onEditTask, tasks, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
+function ActivityWorkspace({ company, meetings, calls, emails, notes, tasks, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onOpenNote, onCreateTask, onEditTask, onTaskChange }: { company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onOpenNote: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [events, setEvents] = useState<CompanyActivityEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -1316,6 +1443,7 @@ function ActivityWorkspace({ company, meetings, calls, emails, onOpenCall, onPho
   if (type === "EMAIL") return <EmailsActivityView company={company} emails={emails} onOpenEmail={onOpenEmail} onComposeEmail={onComposeEmail} type={type} setType={setType} />;
   if (type === "CALL") return <CallsActivityView company={company} calls={calls} onOpenCall={onOpenCall} onPhoneCall={onPhoneCall} type={type} setType={setType} />;
   if (type === "TASK") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="px-4"><TaskActivityList company={company} tasks={tasks} onCreateTask={onCreateTask} onEditTask={onEditTask} onTaskChange={onTaskChange} /></div></section>;
+  if (type === "NOTE") return <NotesActivityView company={company} notes={notes} calls={calls} tasks={tasks} onOpenNote={onOpenNote} type={type} setType={setType} />;
   if (type === "MEETING") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="p-4"><div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-bold text-[#213343]">Meetings</h3><div className="flex items-center gap-3"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{meetings.length}</span><button className="rounded-md bg-[#ff5c35] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={onOpenMeeting}>Add meeting</button></div></div>{meetings.length ? <div className="space-y-3">{meetings.map((meeting) => <TimelineCard key={meeting.id} title={meeting.name} date={new Date(meeting.activityAt).toLocaleString()} body={[meeting.type, meeting.location].filter(Boolean).join(" · ") || "Account meeting"} outcome={meeting.outcome} />)}</div> : <p className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No meetings linked to this company yet.</p>}</div></section>;
   const format = (value: unknown) => value == null || value === "" ? "Not set" : typeof value === "object" ? JSON.stringify(value) : String(value);
   const labels: Record<string, string> = { COMPANY: "company", DEAL: "deal", CONTACT: "contact", TASK: "task", MEETING: "meeting", NOTE: "note", FILE: "file", ASSOCIATION: "association" };
