@@ -7,3 +7,6 @@ supabase/
 .env.local
 coverage
 *.log
+
+# Uploaded account attachments (local development)
+apps/api/storage/

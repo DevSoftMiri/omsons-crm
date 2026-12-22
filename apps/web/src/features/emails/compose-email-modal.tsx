@@ -1,8 +1,16 @@
 "use client";
 import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
-import { ExternalLink, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ExternalLink, Paperclip, Send, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import type { EmailContactOption } from "./log-email-modal";
+
+type ConnectedMailbox = { id: string; address: string; provider: string };
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const readableSize = (bytes: number) =>
+  bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 const PROVIDER_KEY = "omsons-crm:mail-provider";
@@ -60,10 +68,44 @@ export function ComposeEmailModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showErrors, setShowErrors] = useState(false);
+  // Set when the browser refuses window.open. The draft is not lost: the URL is
+  // offered as a real link, which a click opens without hitting the blocker.
+  const [blockedUrl, setBlockedUrl] = useState("");
+  const [copied, setCopied] = useState(false);
+  // Null while we are still asking the API; undefined-ish states would make the
+  // modal flash the wrong mode on open.
+  const [mailbox, setMailbox] = useState<ConnectedMailbox | null>(null);
+  const [mailboxChecked, setMailboxChecked] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(PROVIDER_KEY) as ProviderId | null;
     if (stored && providers.some((item) => item.id === stored)) setProvider(stored);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch(`${API_URL}/mail/accounts`, {
+          cache: "no-store",
+          headers: createHeaders(createIdempotencyKey()),
+        });
+        const payload = await response.json().catch(() => null);
+        const connected = (payload?.accounts ?? []).find(
+          (item: { status?: string }) => item.status === "CONNECTED",
+        );
+        if (active) setMailbox(connected ?? null);
+      } catch {
+        // No mailbox endpoint or no connection: fall back to the hand-off.
+      } finally {
+        if (active) setMailboxChecked(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -89,27 +131,9 @@ export function ComposeEmailModal({
   const required = <span className="text-[#dc2626]"> *</span>;
   const providerLabel = providers.find((item) => item.id === provider)?.label ?? "your mail app";
 
-  const open = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setShowErrors(true);
-    if (invalid) {
-      setError("Fill in the required fields highlighted below");
-      return;
-    }
-    setError("");
-    window.localStorage.setItem(PROVIDER_KEY, provider);
-    // Open first: browsers block popups opened after an await.
-    const opened = window.open(composeUrl(provider, to, ccList.join(","), subject.trim(), message), "_blank", "noopener,noreferrer");
-    if (!opened && provider !== "default") {
-      setError(`Your browser blocked the new tab. Allow pop-ups for this site, or copy the address ${to} into ${providerLabel} yourself.`);
-      return;
-    }
-    onOpened(providerLabel, to);
-    if (!logIt) {
-      onClose();
-      return;
-    }
+  // `status` tells the truth about what happened: "Sent" once the draft is
+  // actually open in a mailbox, "Scheduled" when it was only recorded here.
+  const logEmail = async (status: "Sent" | "Scheduled") => {
     setBusy(true);
     try {
       const response = await fetch(`${API_URL}/emails`, {
@@ -120,22 +144,140 @@ export function ComposeEmailModal({
           contactId: selectedContact?.id ?? null,
           subject: subject.trim(),
           direction: "OUTBOUND",
-          status: "Sent",
+          status,
           activityAt: new Date().toISOString(),
           toAddress: to,
           body: message
             ? message.split(/\n{2,}/).map((block) => `<p>${block.replace(/\n/g, "<br />").replace(/</g, "&lt;")}</p>`).join("")
-            : `<p><em>Composed in ${providerLabel}. No body was drafted in the CRM.</em></p>`,
+            : status === "Sent"
+              ? `<p><em>Composed in ${providerLabel}. No body was drafted in the CRM.</em></p>`
+              : `<p><em>Drafted in the CRM. The ${providerLabel} tab was blocked, so it was not opened from here.</em></p>`,
         }),
       });
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(payload?.message || "The email opened, but it could not be logged");
+      if (!response.ok) throw new Error(payload?.message || "The email could not be logged");
       await onLogged();
+      return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The email opened, but it could not be logged");
+      setError(caught instanceof Error ? caught.message : "The email could not be logged");
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  /**
+   * Sends through the user's own connected mailbox. Multipart, because the
+   * attachments ride along in the same request.
+   */
+  const sendFromCrm = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setShowErrors(true);
+    if (invalid) {
+      setError("Fill in the required fields highlighted below");
+      return;
+    }
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    if (total > MAX_ATTACHMENT_BYTES) {
+      setError(`Attachments total ${readableSize(total)}; the limit is 20 MB`);
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const form = new FormData();
+      form.append("companyId", company.id);
+      if (selectedContact?.id) form.append("contactId", selectedContact.id);
+      form.append("to", to);
+      if (ccList.length) form.append("cc", ccList.join(","));
+      form.append("subject", subject.trim());
+      form.append("text", message);
+      if (message.trim())
+        form.append(
+          "html",
+          message
+            .split(/\n{2,}/)
+            .map(
+              (block) =>
+                `<p>${block.replace(/</g, "&lt;").replace(/\n/g, "<br />")}</p>`,
+            )
+            .join(""),
+        );
+      for (const file of files) form.append("attachments", file, file.name);
+
+      // Let the browser set the multipart boundary: only the auth header here.
+      const headers = createHeaders(createIdempotencyKey()) as Record<string, string>;
+      delete headers["Content-Type"];
+
+      const response = await fetch(`${API_URL}/emails/send`, {
+        method: "POST",
+        headers,
+        body: form,
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | { message?: string }
+        | null;
+      if (!response.ok)
+        throw new Error(payload?.message || "The email could not be sent");
+      await onLogged();
+      onClose();
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "The email could not be sent",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const open = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setShowErrors(true);
+    if (invalid) {
+      setError("Fill in the required fields highlighted below");
+      return;
+    }
+    setError("");
+    window.localStorage.setItem(PROVIDER_KEY, provider);
+    const url = composeUrl(provider, to, ccList.join(","), subject.trim(), message);
+    // Open first: browsers block popups opened after an await.
+    // Do NOT pass "noopener" here: window.open() returns null whenever that
+    // feature is set, even when the tab opened fine, which made every send look
+    // blocked. Clearing .opener afterwards gives the same protection.
+    const opened = window.open(url, "_blank");
+    if (opened) {
+      try {
+        opened.opener = null;
+      } catch {
+        // Cross-origin targets may refuse the write; the tab still opened.
+      }
+    }
+    if (!opened && provider !== "default") {
+      // The draft is kept and offered as a link rather than thrown away. The
+      // email is not logged yet, because nothing has been sent.
+      setBlockedUrl(url);
+      return;
+    }
+    onOpened(providerLabel, to);
+    if (!logIt) {
+      onClose();
+      return;
+    }
+    if (await logEmail("Sent")) onClose();
+  };
+
+  // Used by the blocked-popup fallback: the anchor itself opens the tab, so
+  // only the logging is left to do here.
+  const afterFallbackOpen = async () => {
+    setBlockedUrl("");
+    onOpened(providerLabel, to);
+    if (!logIt) {
+      onClose();
+      return;
+    }
+    if (await logEmail("Sent")) onClose();
   };
 
   return (
@@ -149,7 +291,7 @@ export function ComposeEmailModal({
       }}
     >
       <form
-        onSubmit={open}
+        onSubmit={mailbox ? sendFromCrm : open}
         onMouseDown={(event) => event.stopPropagation()}
         className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
       >
@@ -161,9 +303,27 @@ export function ComposeEmailModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <p className="text-sm text-[#516f90]">
-            The CRM does not send mail itself. It hands the draft to whichever mailbox you are signed in to in this browser, in a new tab.
-          </p>
+          {mailbox ? (
+            <p className="rounded-lg border border-[#cfe7e7] bg-[#f1fafa] px-3 py-2 text-sm text-[#005b5d]">
+              Sending as <strong>{mailbox.address}</strong>. The email goes out
+              from your own mailbox and the reply is filed against this account
+              automatically.
+            </p>
+          ) : mailboxChecked ? (
+            <p className="rounded-lg border border-[#dbe4ed] bg-[#f7f9fb] px-3 py-2 text-sm text-[#516f90]">
+              No mailbox is connected, so the CRM will hand this draft to your
+              browser mailbox in a new tab instead of sending it.{" "}
+              <Link
+                className="font-semibold text-[#005b5d] underline"
+                href="/settings/email"
+              >
+                Connect your mailbox
+              </Link>{" "}
+              to send directly from here.
+            </p>
+          ) : (
+            <p className="text-sm text-[#8293a6]">Checking your mailbox…</p>
+          )}
 
           <div className="mt-6 grid gap-5 sm:grid-cols-2">
             <label className="text-sm text-[#666]">
@@ -225,6 +385,69 @@ export function ComposeEmailModal({
             <span className="mt-1 block text-xs text-[#8293a6]">Plain text only — your mailbox is where you format and send it.</span>
           </label>
 
+          {mailbox ? (
+            <div className="mt-5 border-y py-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[#213343]">
+                  Attachments
+                </span>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#cbd6e2] px-3 py-1.5 text-xs font-semibold text-[#213343] hover:bg-[#f7f9fb]"
+                  onClick={() => fileInputRef.current?.click()}
+                  type="button"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Add files
+                </button>
+              </div>
+              <input
+                className="hidden"
+                multiple
+                ref={fileInputRef}
+                type="file"
+                onChange={(event) => {
+                  setFiles((current) => [
+                    ...current,
+                    ...Array.from(event.target.files ?? []),
+                  ]);
+                  event.target.value = "";
+                }}
+              />
+              {files.length ? (
+                <ul className="mt-3 space-y-1.5">
+                  {files.map((file, index) => (
+                    <li
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[#e4e9ee] px-3 py-2 text-sm"
+                      key={`${file.name}-${index}`}
+                    >
+                      <span className="min-w-0 truncate text-[#213343]">
+                        {file.name}
+                        <span className="ml-2 text-xs text-[#8293a6]">
+                          {readableSize(file.size)}
+                        </span>
+                      </span>
+                      <button
+                        aria-label={`Remove ${file.name}`}
+                        className="shrink-0 rounded p-1 text-[#8293a6] hover:bg-[#f1f5f9] hover:text-[#b23c17]"
+                        onClick={() =>
+                          setFiles((current) =>
+                            current.filter((_, position) => position !== index),
+                          )
+                        }
+                        type="button"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-[#8293a6]">
+                  Up to 20 MB in total.
+                </p>
+              )}
+            </div>
+          ) : (
           <fieldset className="mt-5 border-y py-4">
             <legend className="text-sm font-semibold text-[#213343]">Open the draft in</legend>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -249,8 +472,11 @@ export function ComposeEmailModal({
             </div>
             <p className="mt-3 text-xs text-[#8293a6]">Your choice is remembered on this device.</p>
           </fieldset>
+          )}
 
-          <label className="mt-4 flex items-start gap-3 text-sm text-[#213343]">
+          <label
+            className={`mt-4 flex items-start gap-3 text-sm text-[#213343] ${mailbox ? "hidden" : ""}`}
+          >
             <input className="mt-1" type="checkbox" checked={logIt} onChange={(event) => setLogIt(event.target.checked)} />
             <span>
               Log this email on the account timeline
@@ -259,6 +485,61 @@ export function ComposeEmailModal({
           </label>
 
           <p className="mt-4 border-t pt-4 text-sm font-semibold text-[#213343]">Associated with {company.name}</p>
+          {blockedUrl ? (
+            <div className="mt-3 rounded-lg border border-[#f3c9bb] bg-[#fff6f3] p-4">
+              <p className="text-sm font-semibold text-[#b23c17]">
+                Your browser blocked the new tab
+              </p>
+              <p className="mt-1 text-sm text-[#7a5243]">
+                Nothing is lost — your draft is still here. Use the button below
+                to open it in {providerLabel}, or allow pop-ups for this site to
+                skip this step next time.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <a
+                  className="inline-flex items-center gap-2 rounded-full bg-[#005b5d] px-4 py-2 text-sm font-bold text-white hover:bg-[#00494b]"
+                  href={blockedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void afterFallbackOpen()}
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  Open in {providerLabel}
+                </a>
+                <button
+                  className="rounded-full border border-[#cbd6e2] bg-white px-4 py-2 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(blockedUrl);
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 2000);
+                    } catch {
+                      setError("Could not copy the link. Select and copy it manually.");
+                    }
+                  }}
+                >
+                  {copied ? "Link copied" : "Copy link"}
+                </button>
+                {logIt ? (
+                  <button
+                    className="rounded-full border border-[#cbd6e2] bg-white px-4 py-2 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb] disabled:opacity-60"
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      // Recorded as Scheduled, not Sent: the mailbox never opened.
+                      if (await logEmail("Scheduled")) onClose();
+                    }}
+                  >
+                    {busy ? "Logging..." : "Log without opening"}
+                  </button>
+                ) : null}
+              </div>
+              <p className="mt-2 break-all text-xs text-[#8293a6]">
+                Sending to {to}
+              </p>
+            </div>
+          ) : null}
           {error ? <p className="mt-3 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p> : null}
         </div>
 
@@ -267,8 +548,17 @@ export function ComposeEmailModal({
             Cancel
           </button>
           <button disabled={busy || (showErrors && invalid)} className="inline-flex items-center gap-2 rounded-full bg-[#005b5d] px-6 py-3 font-bold text-white disabled:opacity-60" type="submit">
-            <ExternalLink className="h-4 w-4" />
-            {busy ? "Opening..." : `Open in ${providerLabel}`}
+            {mailbox ? (
+              <>
+                <Send className="h-4 w-4" />
+                {busy ? "Sending..." : "Send email"}
+              </>
+            ) : (
+              <>
+                <ExternalLink className="h-4 w-4" />
+                {busy ? "Opening..." : `Open in ${providerLabel}`}
+              </>
+            )}
           </button>
         </div>
       </form>

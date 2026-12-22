@@ -14,6 +14,7 @@ export class TasksService {
 
   private readonly include = {
     assignee: { select: { id: true, name: true } },
+    createdBy: { select: { id: true, name: true, designation: true } },
     company: { select: { id: true, name: true } },
     contact: { select: { id: true, firstName: true, lastName: true } },
   };
@@ -37,7 +38,9 @@ export class TasksService {
 
   async create(body: Record<string, unknown>, user: AccessUser) {
     const data = await this.data({ ...body, assigneeId: body.assigneeId || user.sub }, false, user);
-    const task = await this.prisma.task.create({ data: data as any, include: this.include });
+    // The creator is taken from the session, never from the request body, so it
+    // cannot be spoofed and stays stable when the task is reassigned later.
+    const task = await this.prisma.task.create({ data: { ...data, createdById: user.sub } as any, include: this.include });
     if (task.companyId) await this.companyActivity.record(this.prisma, { companyId: task.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "TASK", action: "created", sourceType: "TASK", sourceId: task.id, sourceLabel: task.title, afterValues: { title: task.title, status: task.status, priority: task.priority, dueAt: task.dueAt, reminderAt: task.reminderAt, assigneeId: task.assigneeId, contactId: task.contactId }, dedupeKey: `task:${task.id}:created` });
     if (task.contactId) await this.prisma.activity.create({ data: { type: "TASK", subject: `Task created: ${task.title}`, body: task.notes || null, contactId: task.contactId } });
     return task;

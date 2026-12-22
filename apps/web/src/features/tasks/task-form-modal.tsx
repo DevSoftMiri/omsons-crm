@@ -19,6 +19,9 @@ export type SharedTask = {
   company?: { id: string; name: string } | null;
   assignee?: { id: string; name: string } | null;
   assigneeId?: string | null;
+  createdAt?: string | null;
+  createdById?: string | null;
+  createdBy?: { id: string; name: string; designation?: string | null } | null;
 };
 export type TaskFormOption = {
   id: string;
@@ -103,6 +106,23 @@ export function TaskFormModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dueDate = useMemo(() => (dueAt ? new Date(dueAt) : null), [dueAt]);
+  // An existing task carries its creator from the API. A task being created now
+  // will be owned by the signed-in user, so the ribbon can show that up front.
+  // Tasks saved before creators were tracked have neither, and say so.
+  const creator = useMemo(() => {
+    if (task) {
+      if (task.createdBy) return task.createdBy;
+      const known = users.find((item) => item.id === task.createdById);
+      return known ?? null;
+    }
+    return users.find((item) => item.id === currentUserId) ?? null;
+  }, [currentUserId, task, users]);
+  const createdLabel = task?.createdAt
+    ? new Date(task.createdAt).toLocaleString("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : "";
   const reminderDate = useMemo(
     () =>
       modeValue === "custom"
@@ -205,15 +225,30 @@ export function TaskFormModal({
     <div className="fixed inset-0 z-[100] flex h-dvh items-center justify-center bg-black/30 p-3">
       <form
         onSubmit={save}
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b px-5 py-3">
-          <h2 className="text-xl font-bold">Task</h2>
+        <div className="flex items-center justify-between gap-3 border-b px-5 py-2.5">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h2 className="text-lg font-bold">Task</h2>
+            {creator ? (
+              <span
+                className="truncate text-xs font-normal text-[#99a9b8]"
+                title={
+                  task && createdLabel
+                    ? `Created by ${creator.name} on ${createdLabel}`
+                    : `Created by ${creator.name}`
+                }
+              >
+                {task ? "created by" : "creating as"} {creator.name}
+                {createdLabel ? ` · ${createdLabel}` : ""}
+              </span>
+            ) : null}
+          </div>
           <button type="button" onClick={onClose}>
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <input
             className="w-full border-0 p-0 text-base font-semibold outline-none"
             placeholder="Enter a task title"
@@ -221,11 +256,11 @@ export function TaskFormModal({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <div className="mt-7 grid gap-5 sm:grid-cols-2">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="text-sm text-[#666]">
               Due date
               <input
-                className="mt-2 w-full rounded border px-2 py-2"
+                className="mt-1.5 w-full rounded border px-2 py-1.5"
                 type="datetime-local"
                 min={minDateTime}
                 value={dueAt}
@@ -235,7 +270,7 @@ export function TaskFormModal({
             <label className="text-sm text-[#666]">
               Reminder
               <select
-                className="mt-2 w-full rounded border px-3 py-2 font-semibold"
+                className="mt-1.5 w-full rounded border px-3 py-1.5 font-semibold"
                 value={modeValue}
                 onChange={(e) => setModeValue(e.target.value as ReminderMode)}
               >
@@ -250,9 +285,9 @@ export function TaskFormModal({
                 <option value="custom">Custom date</option>
               </select>
               {modeValue === "custom" ? (
-                <span className="mt-2 grid grid-cols-2 gap-2">
+                <span className="mt-1.5 grid grid-cols-2 gap-2">
                   <input
-                    className="rounded border px-2 py-2"
+                    className="rounded border px-2 py-1.5"
                     type="date"
                     min={minDate}
                     max={dueDateValue}
@@ -262,7 +297,7 @@ export function TaskFormModal({
                     }
                   />
                   <input
-                    className="rounded border px-2 py-2"
+                    className="rounded border px-2 py-1.5"
                     type="time"
                     max={customDate === dueDateValue ? dueTimeValue : undefined}
                     value={customTime}
@@ -276,7 +311,7 @@ export function TaskFormModal({
               ) : null}
             </label>
           </div>
-          <div className="mt-5 grid grid-cols-2 gap-4 border-y py-4 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 sm:grid-cols-4 lg:grid-cols-5">
             {[
               ["Task type", taskType, setTaskType, ["TODO", "CALL", "EMAIL"]],
               [
@@ -296,7 +331,7 @@ export function TaskFormModal({
               <label className="text-sm text-[#666]" key={String(label)}>
                 {String(label)}
                 <select
-                  className="mt-2 w-full border-0 p-0 font-semibold"
+                  className="mt-1.5 w-full border-0 p-0 font-semibold"
                   value={String(value)}
                   onChange={(e) =>
                     (setter as (v: string) => void)(e.target.value)
@@ -312,40 +347,27 @@ export function TaskFormModal({
                 </select>
               </label>
             ))}
+            {mode === "global" ? (
+              <label className="text-sm text-[#666]">
+                Account
+                <select
+                  className="mt-1.5 w-full border-0 p-0 font-semibold"
+                  required
+                  value={companyId}
+                  onChange={(e) => setCompanyId(e.target.value)}
+                >
+                  <option value="">Select company</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </div>
-          {mode === "global" ? (
-            <label className="mt-4 block text-sm text-[#666]">
-              Account
-              <select
-                className="mt-2 w-full rounded border px-3 py-2"
-                required
-                value={companyId}
-                onChange={(e) => setCompanyId(e.target.value)}
-              >
-                <option value="">Select company</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <div className="mt-5">
-            <div
-              ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              role="textbox"
-              aria-label="Task notes"
-              data-placeholder="Add notes..."
-              className="min-h-36 overflow-auto text-sm outline-none empty:before:text-[#aaa] empty:before:content-[attr(data-placeholder)]"
-              onInput={(event) => setNotes(event.currentTarget.innerHTML)}
-              onFocus={rememberSelection}
-              onMouseUp={refreshFormat}
-              onKeyUp={refreshFormat}
-            />
-            <div className="mt-4 flex flex-wrap items-center gap-1 border-t pt-3">
+          <div className="mt-4">
+            <div className="flex flex-wrap items-center gap-1 border-b pb-2">
               {[
                 ["bold", "Bold", "bold", "B"],
                 ["italic", "Italic", "italic", "I"],
@@ -368,8 +390,21 @@ export function TaskFormModal({
               <button type="button" aria-label="Numbered list" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("insertOrderedList")}>1. List</button>
               <button type="button" aria-label="Insert link" className="rounded px-2 py-1 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" onMouseDown={(event) => event.preventDefault()} onClick={() => format("createLink", window.prompt("Link URL") || "")}>Link</button>
             </div>
+            <div
+              ref={editorRef}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-label="Task notes"
+              data-placeholder="Add notes..."
+              className="mt-2 h-24 overflow-y-auto text-sm outline-none empty:before:text-[#aaa] empty:before:content-[attr(data-placeholder)]"
+              onInput={(event) => setNotes(event.currentTarget.innerHTML)}
+              onFocus={rememberSelection}
+              onMouseUp={refreshFormat}
+              onKeyUp={refreshFormat}
+            />
           </div>
-          <p className="mt-4 border-t pt-4 text-sm font-semibold text-[#213343]">
+          <p className="mt-3 border-t pt-3 text-sm font-semibold text-[#213343]">
             Associated with {mode === "company" ? company?.name || "1 record" : companyId ? companies.find((item) => item.id === companyId)?.name || "1 record" : "1 record"}
           </p>
           {error ? (
@@ -378,17 +413,17 @@ export function TaskFormModal({
             </p>
           ) : null}
         </div>
-        <div className="flex justify-end gap-2 border-t px-5 py-4">
+        <div className="flex justify-end gap-2 border-t px-5 py-3">
           <button
             type="button"
-            className="rounded-full border px-6 py-3"
+            className="rounded-full border px-5 py-2"
             onClick={onClose}
           >
             Cancel
           </button>
           <button
             disabled={saving}
-            className="rounded-full bg-[#005b5d] px-6 py-3 font-bold text-white"
+            className="rounded-full bg-[#005b5d] px-5 py-2 font-bold text-white"
             type="submit"
           >
             {saving ? "Saving..." : task ? "Save" : "Create task"}

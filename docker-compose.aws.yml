@@ -8,6 +8,12 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
+      # Account attachments are written here. It must stay a mounted volume:
+      # without one, every redeploy replaces the container and the uploaded
+      # files go with it.
+      FILE_STORAGE_DIR: /data/attachments
+    volumes:
+      - api-storage:/data/attachments
     restart: unless-stopped
     ports:
       - "127.0.0.1:4000:4000"
@@ -25,3 +31,6 @@ services:
       - api
     ports:
       - "127.0.0.1:3000:3000"
+
+volumes:
+  api-storage:

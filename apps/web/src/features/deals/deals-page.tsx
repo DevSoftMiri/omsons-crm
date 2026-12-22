@@ -45,6 +45,11 @@ import {
   type Option as MeetingOption,
 } from '@/features/meetings/meetings-page';
 
+// Space kept free under the deal board for the horizontal scrollbar strip and
+// the page's own bottom padding.
+const BOARD_BOTTOM_GUTTER = 28;
+const MIN_COLUMN_HEIGHT = 320;
+
 type Deal = {
   id: string;
   ownerId?: string | null;
@@ -208,6 +213,7 @@ export function DealsPage() {
   const [selectedPipelineId, setSelectedPipelineId] = useState('');
   const [pipelineMenuOpen, setPipelineMenuOpen] = useState(false);
   const [pipelineSearch, setPipelineSearch] = useState('');
+  const [dealSearch, setDealSearch] = useState('');
   const [pipelineManagerOpen, setPipelineManagerOpen] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
 
@@ -222,15 +228,50 @@ export function DealsPage() {
   ]);
   const activeContext = useRef(requestContext);
   activeContext.current = requestContext;
-  const visibleDeals = useMemo(
-    () =>
-      loadedContext === requestContext
-        ? deals.filter(
-            (deal) => dealScope !== 'mine' || deal.ownerId === user?.id,
-          )
-        : [],
-    [loadedContext, requestContext, deals, dealScope, user?.id],
+  // Every word typed must appear somewhere in the deal, so "acme follow" finds
+  // the Acme deal with a follow-up task. Matching is case-insensitive and spans
+  // the deal, its account, contact, owner, stage and pipeline.
+  const dealSearchTerms = useMemo(
+    () => dealSearch.trim().toLowerCase().split(/\s+/).filter(Boolean),
+    [dealSearch],
   );
+  const visibleDeals = useMemo(() => {
+    if (loadedContext !== requestContext) return [];
+    const scoped = deals.filter(
+      (deal) => dealScope !== 'mine' || deal.ownerId === user?.id,
+    );
+    if (!dealSearchTerms.length) return scoped;
+    return scoped.filter((deal) => {
+      const haystack = [
+        deal.name,
+        deal.stage,
+        deal.pipeline,
+        deal.dealType,
+        deal.priority,
+        deal.productCategory,
+        deal.owner?.name,
+        deal.company?.name,
+        deal.contact
+          ? `${deal.contact.firstName} ${deal.contact.lastName ?? ''}`
+          : '',
+        deal.contact?.email,
+        deal.amount != null ? String(deal.amount) : '',
+        ...(deal.tasks ?? []).map((task) => task.title),
+        ...(deal.meetings ?? []).map((meeting) => meeting.name),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return dealSearchTerms.every((term) => haystack.includes(term));
+    });
+  }, [
+    loadedContext,
+    requestContext,
+    deals,
+    dealScope,
+    user?.id,
+    dealSearchTerms,
+  ]);
   const showDealsLoading = dealsLoading || loadedContext !== requestContext;
   useEffect(() => {
     setCompaniesLoading(true);
@@ -480,12 +521,24 @@ export function DealsPage() {
 
         <div className="flex flex-col gap-2 py-2 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex h-10 w-[280px] max-w-full items-center gap-3 rounded-full border border-[#dbe4ed] px-4 text-[#516f90]">
-              <Search className="h-4 w-4" />
+            <label className="flex h-10 w-[280px] max-w-full items-center gap-3 rounded-full border border-[#dbe4ed] px-4 text-[#516f90] focus-within:border-[#1683ff]">
+              <Search className="h-4 w-4 shrink-0" />
               <input
                 className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#7c98b6]"
                 placeholder="Search deals..."
+                value={dealSearch}
+                onChange={(event) => setDealSearch(event.target.value)}
               />
+              {dealSearch ? (
+                <button
+                  aria-label="Clear search"
+                  className="shrink-0 rounded-full p-0.5 text-[#7c98b6] hover:bg-[#eef1f4] hover:text-[#213343]"
+                  onClick={() => setDealSearch('')}
+                  type="button"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
             </label>
             <button
               className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium ${filtersVisible ? 'border-[#ff5c35] bg-[#fff1eb]' : 'border-[#dbe4ed] bg-[#f7f9fb]'}`}
@@ -628,7 +681,26 @@ export function DealsPage() {
             </button>
           </div>
         ) : visibleDeals.length === 0 ? (
-          <DealsEmptyState onCreateDeal={() => setCreateOpen(true)} />
+          dealSearchTerms.length ? (
+            <div className="px-2 py-14 text-center">
+              <p className="text-base font-semibold text-[#213343]">
+                No deals match “{dealSearch.trim()}”
+              </p>
+              <p className="mt-1 text-sm text-[#516f90]">
+                Try fewer words, or clear the search to see all{' '}
+                {deals.length} deals.
+              </p>
+              <button
+                className="mt-4 rounded-full border border-[#dbe4ed] bg-white px-5 py-2 text-sm font-semibold text-[#213343] hover:border-[#1683ff]"
+                onClick={() => setDealSearch('')}
+                type="button"
+              >
+                Clear search
+              </button>
+            </div>
+          ) : (
+            <DealsEmptyState onCreateDeal={() => setCreateOpen(true)} />
+          )
         ) : null}
 
         {!showDealsLoading &&
@@ -645,7 +717,22 @@ export function DealsPage() {
               onCreateEmail={(deal) => openActivityForm('email', deal)}
               onCreateMeeting={(deal) => openActivityForm('meeting', deal)}
               onDealsChange={(next) => {
-                if (activeContext.current === requestContext) setDeals(next);
+                if (activeContext.current !== requestContext) return;
+                if (!dealSearchTerms.length) {
+                  setDeals(next);
+                  return;
+                }
+                // While a search is active the board only holds the matching
+                // deals, so its reordered list is merged back into the full set
+                // instead of replacing it — otherwise dragging a card would
+                // drop every deal that the search filtered out.
+                setDeals((current) => {
+                  const matching = new Set(next.map((deal) => deal.id));
+                  const queue = [...next];
+                  return current.map((deal) =>
+                    matching.has(deal.id) ? (queue.shift() ?? deal) : deal,
+                  );
+                });
               }}
               onDealUpdated={() => loadDeals(selectedPipeline?.name)}
               stages={selectedPipeline?.stages ?? []}
@@ -659,6 +746,9 @@ export function DealsPage() {
         <div className="flex items-center justify-between border-t border-[#dbe4ed] px-2 py-3">
           <span className="inline-flex rounded-full bg-[#f2f5f8] px-6 py-3 text-sm font-bold">
             {visibleDeals.length} deals
+            {dealSearchTerms.length && visibleDeals.length !== deals.length
+              ? ` of ${deals.length}`
+              : ''}
           </span>
           <div className="flex items-center gap-3">
             <CircleButton
@@ -1673,6 +1763,7 @@ function DealsBoard({
   const boardRef = useRef<HTMLDivElement>(null);
   const horizontalScrollRef = useRef<HTMLDivElement>(null);
   const [boardWidth, setBoardWidth] = useState({ content: 0, viewport: 0 });
+  const [columnHeight, setColumnHeight] = useState(0);
   const [dropStage, setDropStage] = useState<string | null>(null);
   useEffect(() => {
     const board = boardRef.current;
@@ -1682,11 +1773,27 @@ function DealsBoard({
         content: board.scrollWidth,
         viewport: board.clientWidth,
       });
+      // The columns used a hand-tuned `100vh - 245px`, which left the sticky
+      // stage header and totals bar off-screen whenever the toolbar above the
+      // board was taller or shorter than that guess. Measuring where the board
+      // actually starts keeps both bars on screen at any desktop size.
+      // Measured from the document, not the viewport, so scrolling the page
+      // does not make the columns resize under the pointer.
+      const documentTop = board.getBoundingClientRect().top + window.scrollY;
+      const available = window.innerHeight - documentTop - BOARD_BOTTOM_GUTTER;
+      setColumnHeight((current) => {
+        const next = Math.max(MIN_COLUMN_HEIGHT, Math.round(available));
+        return Math.abs(next - current) > 1 ? next : current;
+      });
     };
     updateDimensions();
     const observer = new ResizeObserver(updateDimensions);
     observer.observe(board);
-    return () => observer.disconnect();
+    window.addEventListener("resize", updateDimensions);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateDimensions);
+    };
   }, [pipelineStages.length, deals.length]);
   const autoScrollColumn = (element: HTMLElement, clientY: number) => {
     const bounds = element.getBoundingClientRect();
@@ -1771,7 +1878,12 @@ function DealsBoard({
           const probability = stage.probability ?? 0;
           return (
             <div
-              className={`relative flex h-[calc(100vh-245px)] min-h-[360px] w-[290px] min-w-[290px] shrink-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain rounded-xl bg-[#f4f4f4] p-2.5 transition ${dropStage === label ? 'ring-2 ring-[#1683ff] ring-offset-2' : ''}`}
+              className={`relative flex w-[290px] min-w-[290px] shrink-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain rounded-xl bg-[#f4f4f4] px-2.5 transition ${dropStage === label ? 'ring-2 ring-[#1683ff] ring-offset-2' : ''}`}
+              style={{
+                height: columnHeight
+                  ? `${columnHeight}px`
+                  : `max(${MIN_COLUMN_HEIGHT}px, calc(100dvh - 245px))`,
+              }}
               key={label}
               onDragEnter={() => setDropStage(label)}
               onDragLeave={(event) => {
@@ -1793,7 +1905,7 @@ function DealsBoard({
                 setDropStage(null);
               }}
             >
-              <div className="sticky top-0 z-30 -mx-2.5 mb-2 flex min-h-[42px] shrink-0 items-center bg-[#f4f4f4] px-2.5 py-2 shadow-[0_2px_0_#f4f4f4]">
+              <div className="sticky top-0 z-30 -mx-2.5 mb-2 flex min-h-[42px] shrink-0 items-center bg-[#f4f4f4] px-2.5 pb-2 pt-2.5 shadow-[0_2px_0_#f4f4f4]">
                 <span
                   className={`inline-flex rounded-md px-3 py-1 text-sm font-bold ${color}`}
                 >
@@ -1886,7 +1998,9 @@ function DealsBoard({
               >
                 + Deal
               </button>
-              <div className="sticky bottom-0 z-20 mt-3 bg-[#e9e9e9]">
+              {/* Full-bleed and padded, so no card can show through above or
+                  below the totals while the column scrolls. */}
+              <div className="sticky bottom-0 z-20 -mx-2.5 mt-auto bg-[#f4f4f4] px-2.5 pb-2.5 pt-3">
                 <DealColumnFooter
                   deals={deals.filter((deal) => deal.stage === label)}
                   probability={probability}
@@ -2324,7 +2438,7 @@ function DealColumnFooter({
     });
 
   return (
-    <div className="mt-3 rounded-b-[22px] border-t border-[#c9c9c9] bg-[#e9e9e9] px-2 pb-2 pt-1 text-sm leading-6 text-[#202020]">
+    <div className="rounded-b-[22px] border-t border-[#c9c9c9] bg-[#e9e9e9] px-2 pb-2 pt-1 text-sm leading-6 text-[#202020]">
       <div>
         <strong>{money(totalAmount)}</strong> | Total amount
       </div>

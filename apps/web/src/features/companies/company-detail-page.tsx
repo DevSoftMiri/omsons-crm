@@ -30,8 +30,14 @@ import {
   GripVertical,
   ExternalLink,
   FileUp,
+  FileText,
+  FileSpreadsheet,
+  File as FileIcon,
+  Image as ImageIcon,
+  Download,
   Mail,
   MailOpen,
+  Paperclip,
   MailPlus,
   MapPin,
   MessageSquarePlus,
@@ -77,7 +83,8 @@ const repairContactText = (value?: string | null) => {
 type CompanyDeal = { id: string; name: string; amount?: number | string | null; stage?: string | null; pipeline?: string | null; priority?: string | null; closeDate?: string | null; contactId?: string | null; company?: { id: string; name: string } | null; contact?: { id: string; firstName: string; lastName?: string | null } | null };
 type CompanyNote = { id: string; title?: string | null; body: string; createdAt: string; links?: Array<{ activityId: string; kind: string }> };
 type CompanyTask = { id: string; title: string; companyId: string; status?: "TODO" | "IN_PROGRESS" | "WAITING" | "COMPLETED"; dueAt?: string | null; reminderAt?: string | null; taskType?: string | null; priority?: string | null; queue?: string | null; notes?: string | null; doneAt?: string | null; assignee?: { id: string; name: string } | null; company?: { id: string; name: string } | null };
-type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; body?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
+type EmailAttachment = { id: string; filename: string; mimeType: string; size: number; inline?: boolean };
+type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; fromAddress?: string | null; body?: string | null; bodyHtml?: string | null; errorMessage?: string | null; attachments?: EmailAttachment[]; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null; actor?: { id: string; name?: string | null; email?: string | null } | null };
 type CompanyCall = { id: string; contactId?: string | null; outcome: string; direction: string; activityAt: string; notes?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
 type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
 
@@ -312,7 +319,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
                 <aside className={`space-y-4 ${rightRailCollapsed ? "hidden" : ""}`}>
-                  <RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} />
+                  <RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} showToast={showToast} />
                 </aside>
               </div>
             ) : null}
@@ -323,7 +330,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
                 <aside className={rightRailCollapsed ? "hidden" : "space-y-4"}>
-                  <RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} />
+                  <RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} showToast={showToast} />
                 </aside>
               </div>
             ) : null}
@@ -331,14 +338,14 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
               <div className="relative grid gap-4 pt-2 xl:grid-cols-[minmax(0,1fr)_380px]">
                 <CompanyHierarchy company={company} companies={companies} newRegion={newRegion} selectedSubCompany={selectedSubCompany} setNewRegion={setNewRegion} setSelectedSubCompany={setSelectedSubCompany} onRefresh={loadCompany} error={error} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records"><ChevronRight className="h-4 w-4" /></button>
-                <aside className="space-y-4"><RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} /></aside>
+                <aside className="space-y-4"><RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} showToast={showToast} /></aside>
               </div>
             ) : null}
             {activeTab === "Settings" ? (
               <div className="relative grid gap-4 pt-2 xl:grid-cols-[minmax(0,1fr)_380px]">
                 <PlaceholderTab title="Account settings" />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records"><ChevronRight className="h-4 w-4" /></button>
-                <aside className="space-y-4"><RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} /></aside>
+                <aside className="space-y-4"><RelatedPanels company={company} onRefresh={loadCompany} collapsedSections={collapsedSections} toggleSection={toggleSection} dealsLoading={dealsLoading} dealsError={dealsError} showToast={showToast} /></aside>
               </div>
             ) : null}
         </section>
@@ -385,7 +392,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
           }}
         />
       ) : null}
-      <Toast toast={toast} onDismiss={() => setToast(null)} />
+      <Toast toast={toast} onDismiss={() => setToast(null)} position="top" />
       {meetingModalOpen && company ? <MeetingModal meeting={null} users={users} contacts={company.contacts} deals={company.deals} companies={[company]} currentUserId={user?.id} initialCompanyId={company.id} initialCompanyName={company.name} onClose={() => setMeetingModalOpen(false)} onSaved={async () => { setMeetingModalOpen(false); await loadCompany(); }} /> : null}
       {taskModalOpen && company ? (
         <TaskFormModal
@@ -495,7 +502,7 @@ function CreateDealModal({ company, onClose, onSaved }: { company: CompanyRecord
   return <div className="fixed inset-0 z-[90] flex h-dvh items-center justify-center overflow-hidden bg-[#111827]/45 p-2 sm:p-4" onMouseDown={onClose} role="dialog" aria-modal="true"><form className="flex max-h-[calc(100dvh-1rem)] w-full max-w-3xl min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]" onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}><div className="flex shrink-0 items-center justify-between border-b border-[#dbe4ed] px-4 py-3 sm:px-6 sm:py-4"><h2 className="text-xl font-semibold">Create Deal</h2><button className="rounded-md px-2 text-2xl leading-none text-[#516f90] hover:bg-[#f1f5f9]" type="button" onClick={onClose} aria-label="Close create deal form"><X className="h-5 w-5" aria-hidden="true" /></button></div><div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5"><div className="grid min-w-0 gap-4 sm:grid-cols-2">{field("Lead name", <input className={input} required value={form.name} onChange={(event) => update("name", event.target.value)} />, true)}{field("Account", <input className={`${input} bg-[#f7f9fb]`} value={company.name} readOnly />, true)}{field("Pipeline", <select className={input} value="Sales Pipeline" disabled><option>Sales Pipeline</option></select>)}{field("Lead stage", <select className={input} value={form.stage} onChange={(event) => update("stage", event.target.value)}><option>Appointment Scheduled</option><option>Presentation Scheduled</option><option>Decision Maker Bought-In</option><option>Contract Sent</option><option>Closed Won</option><option>Closed Lost</option></select>)}{field("Amount", <input className={input} type="number" min="0" value={form.amount} onChange={(event) => update("amount", event.target.value)} />)}{field("Close date", <input className={input} type="date" value={form.closeDate} onChange={(event) => update("closeDate", event.target.value)} />)}{field("Lead owner", <select className={input} disabled><option>Soft Dev</option></select>)}{field("Lead type", <select className={input} value={form.dealType} onChange={(event) => update("dealType", event.target.value)}><option value="">Select deal type</option><option>New Business</option><option>Existing Business</option></select>)}{field("Priority", <select className={input} value={form.priority} onChange={(event) => update("priority", event.target.value)}><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="URGENT">Urgent</option></select>)}{field("Contact", <select className={input} value={form.contactId} onChange={(event) => update("contactId", event.target.value)}><option value="">No contact</option>{company.contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.firstName} {contact.lastName ?? ""}</option>)}</select>)}{error ? <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 sm:col-span-2">{error}</p> : null}</div></div><div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[#dbe4ed] px-4 py-4 sm:px-6"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-5 py-2 font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? "Creating..." : "Create"}</button></div></form></div>;
 }
 
-function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, dealsLoading, dealsError }: { company: CompanyRecord | null; onRefresh: () => Promise<void>; collapsedSections: Record<string, boolean>; toggleSection: (title: string) => void; dealsLoading: boolean; dealsError: string }) {
+function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, dealsLoading, dealsError, showToast }: { company: CompanyRecord | null; onRefresh: () => Promise<void>; collapsedSections: Record<string, boolean>; toggleSection: (title: string) => void; dealsLoading: boolean; dealsError: string; showToast: (text: string, tone?: ToastMessage["tone"]) => void }) {
   const [contactModal, setContactModal] = useState(false);
   const [dealModal, setDealModal] = useState(false);
   const [contactCards, setContactCards] = useState<CompanyContact[]>(company?.contacts ?? []);
@@ -602,15 +609,12 @@ function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, d
               <button className="mx-auto mt-5 block rounded-full border border-[#9fb3c8] px-5 py-2 text-sm font-semibold">Set up payments</button>
             </CollapsiblePanel>
 
-            <CollapsiblePanel
-              title="Attachments"
-              action={<button className="inline-flex items-center gap-1 text-sm font-bold">Add <ChevronDown className="h-4 w-4" /></button>}
-              icon={<FileUp className="h-4 w-4" />}
+            <AttachmentsPanel
+              companyId={company?.id ?? null}
               collapsed={collapsedSections.Attachments}
               onToggle={() => toggleSection("Attachments")}
-            >
-              <RightEmptyState text="See the files attached to your activities or uploaded to this record." />
-            </CollapsiblePanel>
+              showToast={showToast}
+            />
           </div>;
 }
 
@@ -1800,6 +1804,18 @@ function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type
   const pill = "inline-flex items-center gap-2 rounded-full border border-[#cbd6e2] bg-white px-5 py-2 text-sm font-semibold text-[#213343] transition hover:border-[#8da4b8] hover:bg-[#f7f9fb]";
   const statusTone = (status: string) => status === "Bounced" ? "bg-[#ffebee] text-[#c62828]" : status === "Replied" ? "bg-[#e8f5e9] text-[#2e7d32]" : status === "Scheduled" ? "bg-[#fff3e0] text-[#e65100]" : "bg-[#eef3f8] text-[#516f90]";
   const party = (email: CompanyEmail) => email.contact ? `${email.contact.firstName} ${email.contact.lastName ?? ""}`.trim() : email.toAddress || company?.name || "this account";
+  // Who the message actually came from. Outbound mail sent through a connected
+  // mailbox carries fromAddress; anything logged by hand falls back to the CRM
+  // user who recorded it.
+  const sender = (email: CompanyEmail) => {
+    const address = email.direction === "INBOUND"
+      ? email.fromAddress || email.contact?.email || null
+      : email.fromAddress || email.actor?.email || null;
+    const name = email.direction === "INBOUND"
+      ? (email.contact ? `${email.contact.firstName} ${email.contact.lastName ?? ""}`.trim() : null)
+      : email.actor?.name || null;
+    return { name, address };
+  };
   return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
     <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
     <div className="rounded-b-xl bg-[#f5f6f7] p-6">
@@ -1848,7 +1864,7 @@ function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type
           <button type="button" className="flex w-full items-start gap-3 p-4 text-left" onClick={() => toggleOne(cardId)} aria-expanded={!collapsedCard}>
             <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${inbound ? "bg-[#eaf3ff] text-[#1565c0]" : "bg-[#eef6f6] text-[#007a8a]"}`}>{inbound ? <MailOpen className="h-4 w-4" /> : <Send className="h-4 w-4" />}</span>
             <span className="min-w-0 flex-1">
-              <span className="block font-bold text-[#213343]">{latest.subject}</span>
+              <span className="block truncate font-bold text-[#213343]">{latest.subject}</span>
               <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#516f90]">
                 <span className={`rounded-full px-2 py-1 font-semibold ${statusTone(latest.status)}`}>{latest.status}</span>
                 <span className="rounded-full bg-[#eef3f8] px-2 py-1 font-semibold">{inbound ? `From ${party(latest)}` : `To ${party(latest)}`}</span>
@@ -1856,12 +1872,19 @@ function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type
                 <span>{new Date(latest.activityAt).toLocaleString()}</span>
               </span>
             </span>
+            <span className="ml-auto hidden shrink-0 pl-3 text-right sm:block">
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-[#8293a6]">{inbound ? "From" : "Sent by"}</span>
+              {sender(latest).name ? <span className="block text-sm font-semibold leading-5 text-[#213343]">{sender(latest).name}</span> : null}
+              <span className="block break-all text-xs text-[#516f90]">{sender(latest).address || "Address not recorded"}</span>
+            </span>
             <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#516f90] transition ${collapsedCard ? "-rotate-90" : ""}`} />
           </button>
           {!collapsedCard ? <div className="border-t border-[#e7edf3]">{thread.map((email, index) => <div className={`px-4 py-3 ${index ? "border-t border-[#f1f5f9]" : ""}`} key={email.id}>
-            <p className="text-xs text-[#516f90]">{email.direction === "INBOUND" ? "Received from" : "Sent to"} {email.contact?.email || email.toAddress || party(email)} · {new Date(email.activityAt).toLocaleString()}</p>
+            <p className="text-xs text-[#516f90]"><strong className="font-semibold text-[#213343]">{sender(email).address || sender(email).name || "Unknown sender"}</strong> {email.direction === "INBOUND" ? "wrote to you" : `sent to ${email.contact?.email || email.toAddress || party(email)}`} · {new Date(email.activityAt).toLocaleString()}</p>
             {thread.length > 1 ? <p className="mt-1 text-sm font-semibold text-[#213343]">{email.subject}</p> : null}
             {plainText(email.body ?? "") ? <div className="prose prose-sm mt-2 max-w-none break-words text-sm text-[#213343]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(email.body ?? "") }} /> : <p className="mt-2 text-sm italic text-[#8293a6]">No email body was recorded.</p>}
+            {email.errorMessage ? <p className="mt-2 rounded bg-[#fdeceb] px-2 py-1 text-xs font-semibold text-[#b23c17]">Not delivered: {email.errorMessage}</p> : null}
+            {(email.attachments ?? []).filter((file) => !file.inline).length ? <div className="mt-2 flex flex-wrap gap-2">{(email.attachments ?? []).filter((file) => !file.inline).map((file) => <a className="inline-flex items-center gap-1.5 rounded-full border border-[#dbe4ed] bg-[#f7f9fb] px-2.5 py-1 text-xs font-semibold text-[#213343] hover:border-[#005b5d]" href={`${API_URL}/emails/${email.id}/attachments/${file.id}`} key={file.id} rel="noreferrer" target="_blank"><Paperclip className="h-3 w-3" />{file.filename}<span className="font-normal text-[#8293a6]">{file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`}</span></a>)}</div> : null}
           </div>)}</div> : null}
         </article>;
       })}</div> : <div className="py-14 text-center">
@@ -2277,6 +2300,382 @@ function _InsightCard({ title, body, suggestion }: { title: string; body: string
   );
 }
 
+// ---------------------------------------------------------------------------
+// Account attachments
+// ---------------------------------------------------------------------------
 
+type CompanyAttachment = {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  hasThumbnail: boolean;
+  viewToken: string;
+  uploadedBy?: { id: string; name?: string | null } | null;
+};
 
+// A row that exists only in the browser while its bytes are still going up.
+type PendingUpload = { key: string; filename: string; size: number; progress: number; error?: string };
 
+const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+
+const formatBytes = (bytes: number) => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const isPreviewableImage = (mimeType: string) => /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mimeType);
+const isPdf = (mimeType: string) => mimeType === "application/pdf";
+
+const attachmentUrl = (companyId: string, attachment: CompanyAttachment, variant: "raw" | "thumbnail", download = false) =>
+  `${API_URL}/companies/${encodeURIComponent(companyId)}/attachments/${encodeURIComponent(attachment.id)}/${variant}?t=${encodeURIComponent(attachment.viewToken)}${download ? "&download=1" : ""}`;
+
+/**
+ * Shrinks an image in the browser before upload and returns a small JPEG.
+ *
+ * This is what keeps the card fast: the list renders ~20 KB thumbnails instead
+ * of pulling down full-size photos, and the work happens on the uploader's
+ * machine rather than adding an image library to the API. Anything that is not
+ * an image, or that the browser cannot decode, resolves to null and the card
+ * falls back to a file-type icon.
+ */
+async function buildThumbnail(file: File): Promise<Blob | null> {
+  if (!isPreviewableImage(file.type)) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Posts one file with upload progress. fetch() still cannot report how much of
+ * a request body has been sent, so this uses XMLHttpRequest.
+ */
+function uploadAttachment(
+  companyId: string,
+  file: File,
+  thumbnail: Blob | null,
+  onProgress: (fraction: number) => void,
+): Promise<CompanyAttachment> {
+  return new Promise((resolve, reject) => {
+    const body = new FormData();
+    body.append("file", file, file.name);
+    if (thumbnail) body.append("thumbnail", thumbnail, "thumbnail.jpg");
+
+    const request = new XMLHttpRequest();
+    request.open("POST", `${API_URL}/companies/${encodeURIComponent(companyId)}/attachments`);
+    request.withCredentials = true;
+    const token = typeof window !== "undefined" ? window.localStorage.getItem("accessToken") : null;
+    if (token) request.setRequestHeader("Authorization", `Bearer ${token}`);
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    request.onload = () => {
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(request.responseText);
+      } catch {
+        payload = null;
+      }
+      if (request.status >= 200 && request.status < 300) resolve(payload as CompanyAttachment);
+      else reject(new Error((payload as { message?: string } | null)?.message || `Upload failed (${request.status})`));
+    };
+    request.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
+    request.onabort = () => reject(new Error("Upload cancelled"));
+    request.send(body);
+  });
+}
+
+function AttachmentIcon({ mimeType, className }: { mimeType: string; className?: string }) {
+  if (isPreviewableImage(mimeType)) return <ImageIcon className={className} />;
+  if (isPdf(mimeType)) return <FileText className={className} />;
+  if (/sheet|excel|csv/i.test(mimeType)) return <FileSpreadsheet className={className} />;
+  return <FileIcon className={className} />;
+}
+
+function AttachmentsPanel({ companyId, collapsed, onToggle, showToast }: { companyId: string | null; collapsed?: boolean; onToggle: () => void; showToast: (text: string, tone?: ToastMessage["tone"]) => void }) {
+  const [attachments, setAttachments] = useState<CompanyAttachment[]>([]);
+  const [pending, setPending] = useState<PendingUpload[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [preview, setPreview] = useState<CompanyAttachment | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    void fetch(`${API_URL}/companies/${encodeURIComponent(companyId)}/attachments`, { headers: createHeaders(createIdempotencyKey()) })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error((payload as { message?: string } | null)?.message || "Unable to load attachments");
+        return Array.isArray(payload) ? (payload as CompanyAttachment[]) : [];
+      })
+      .then((rows) => {
+        if (!cancelled) setAttachments(rows);
+      })
+      .catch((loadError) => {
+        if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Unable to load attachments");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  const addFiles = async (files: FileList | File[] | null) => {
+    if (!companyId || !files) return;
+    const list = Array.from(files);
+    if (!list.length) return;
+    setError("");
+
+    // Every file goes up in its own request, all at once. One oversized or
+    // rejected file therefore fails on its own and the rest still land.
+    const results = await Promise.all(
+      list.map(async (file) => {
+        const key = `${file.name}-${file.size}-${Math.random().toString(36).slice(2)}`;
+        if (file.size > ATTACHMENT_MAX_BYTES) {
+          setError(`${file.name} is larger than ${formatBytes(ATTACHMENT_MAX_BYTES)} and was skipped.`);
+          return { ok: false as const, filename: file.name };
+        }
+        setPending((current) => [...current, { key, filename: file.name, size: file.size, progress: 0 }]);
+        try {
+          const thumbnail = await buildThumbnail(file);
+          const saved = await uploadAttachment(companyId, file, thumbnail, (fraction) => {
+            setPending((current) => current.map((item) => (item.key === key ? { ...item, progress: fraction } : item)));
+          });
+          setAttachments((current) => [saved, ...current]);
+          setPending((current) => current.filter((item) => item.key !== key));
+          return { ok: true as const, filename: file.name };
+        } catch (uploadError) {
+          const message = uploadError instanceof Error ? uploadError.message : "Upload failed";
+          setPending((current) => current.filter((item) => item.key !== key));
+          setError(message);
+          return { ok: false as const, filename: file.name };
+        }
+      }),
+    );
+
+    // One toast for the whole drop rather than one per file, so dragging ten
+    // documents in does not fire ten notifications. The inline red strip still
+    // carries the reason when something was refused.
+    const added = results.filter((item) => item.ok);
+    const failed = results.length - added.length;
+    if (added.length === 1 && !failed) showToast(`"${added[0].filename}" was attached to this account.`, "success");
+    else if (added.length > 1 && !failed) showToast(`${added.length} files were attached to this account.`, "success");
+    else if (added.length && failed) showToast(`${added.length} of ${results.length} files were attached. ${failed} could not be uploaded.`, "error");
+    else if (failed === 1) showToast(`"${results[0].filename}" could not be uploaded.`, "error");
+    else if (failed) showToast(`${failed} files could not be uploaded.`, "error");
+  };
+
+  const remove = async (attachment: CompanyAttachment) => {
+    if (!companyId) return;
+    setRemovingId(attachment.id);
+    try {
+      const response = await fetch(`${API_URL}/companies/${encodeURIComponent(companyId)}/attachments/${encodeURIComponent(attachment.id)}`, {
+        method: "DELETE",
+        headers: createHeaders(createIdempotencyKey()),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error((payload as { message?: string } | null)?.message || "Unable to remove the file");
+      }
+      setAttachments((current) => current.filter((item) => item.id !== attachment.id));
+      setPreview((current) => (current?.id === attachment.id ? null : current));
+      showToast(`"${attachment.filename}" was deleted.`, "success");
+    } catch (removeError) {
+      const message = removeError instanceof Error ? removeError.message : "Unable to remove the file";
+      setError(message);
+      showToast(`"${attachment.filename}" could not be deleted.`, "error");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const visible = showAll ? attachments : attachments.slice(0, 3);
+
+  return (
+    <>
+      <CollapsiblePanel
+        title={`Attachments${attachments.length ? ` (${attachments.length})` : ""}`}
+        action={
+          <button
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-bold text-[#007a8a] transition hover:bg-[#eef6f6]"
+            type="button"
+            disabled={!companyId}
+            onClick={() => inputRef.current?.click()}
+          >
+            <Plus className="h-4 w-4" /> Add
+          </button>
+        }
+        icon={<FileUp className="h-4 w-4" />}
+        collapsed={collapsed}
+        onToggle={onToggle}
+      >
+        <input className="hidden" ref={inputRef} type="file" multiple onChange={(event) => { void addFiles(event.target.files); event.target.value = ""; }} />
+
+        <div
+          className={`rounded-xl border-2 border-dashed p-3 transition ${dragging ? "border-[#007a8a] bg-[#eef6f6]" : "border-[#d7e0e9] bg-white"}`}
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => { event.preventDefault(); setDragging(false); void addFiles(event.dataTransfer.files); }}
+        >
+          {error ? (
+            <p className="mb-2 rounded-md bg-[#fff1f0] px-3 py-2 text-xs font-semibold text-[#b42318]">{error}</p>
+          ) : null}
+
+          {loading && !attachments.length ? (
+            <div className="space-y-2 py-1">
+              {[0, 1].map((row) => <div className="h-12 animate-pulse rounded-lg bg-[#eef2f6]" key={row} />)}
+            </div>
+          ) : null}
+
+          {pending.map((item) => (
+            <div className="mb-2 rounded-lg border border-[#dbe4ed] bg-white px-3 py-2" key={item.key}>
+              <p className="truncate text-sm font-semibold text-[#213343]">{item.filename}</p>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e7edf3]">
+                <div className="h-full rounded-full bg-[#007a8a] transition-all" style={{ width: `${Math.round(item.progress * 100)}%` }} />
+              </div>
+              <p className="mt-1 text-[11px] text-[#8293a6]">{Math.round(item.progress * 100)}% of {formatBytes(item.size)}</p>
+            </div>
+          ))}
+
+          {visible.length ? (
+            <ul className="space-y-2">
+              {visible.map((attachment) => {
+                const openable = isPreviewableImage(attachment.mimeType) || isPdf(attachment.mimeType);
+                return (
+                  <li className="group flex items-center gap-3 rounded-lg border border-[#dbe4ed] bg-white px-2.5 py-2 transition hover:border-[#8da4b8]" key={attachment.id}>
+                    <button
+                      className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-md border border-[#e7edf3] bg-[#f7f9fb] text-[#516f90]"
+                      type="button"
+                      title={openable ? `Preview ${attachment.filename}` : attachment.filename}
+                      onClick={() => (openable ? setPreview(attachment) : window.open(attachmentUrl(companyId ?? "", attachment, "raw", true), "_blank"))}
+                    >
+                      {attachment.hasThumbnail ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" src={attachmentUrl(companyId ?? "", attachment, "thumbnail")} />
+                      ) : (
+                        <AttachmentIcon className="h-5 w-5" mimeType={attachment.mimeType} />
+                      )}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <button
+                        className="block w-full truncate text-left text-sm font-semibold text-[#007a8a] hover:underline"
+                        type="button"
+                        title={attachment.filename}
+                        onClick={() => (openable ? setPreview(attachment) : window.open(attachmentUrl(companyId ?? "", attachment, "raw", true), "_blank"))}
+                      >
+                        {attachment.filename}
+                      </button>
+                      <p className="truncate text-xs text-[#8293a6]">
+                        {new Date(attachment.createdAt).toLocaleDateString()} · {formatBytes(attachment.size)}
+                        {attachment.uploadedBy?.name ? ` · ${attachment.uploadedBy.name}` : ""}
+                      </p>
+                    </div>
+                    <a
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded text-[#516f90] opacity-0 transition hover:bg-[#f1f5f9] focus:opacity-100 group-hover:opacity-100"
+                      href={attachmentUrl(companyId ?? "", attachment, "raw", true)}
+                      title={`Download ${attachment.filename}`}
+                    >
+                      <Download className="h-4 w-4" />
+                    </a>
+                    <button
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded text-[#516f90] opacity-0 transition hover:bg-[#fff1f0] hover:text-[#b42318] focus:opacity-100 group-hover:opacity-100 disabled:opacity-40"
+                      type="button"
+                      disabled={removingId === attachment.id}
+                      title={`Remove ${attachment.filename}`}
+                      onClick={() => void remove(attachment)}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : !loading && !pending.length ? (
+            <div className="py-4 text-center">
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[#eef5fb] text-[#7c98b6]">
+                <FileUp className="h-5 w-5" />
+              </div>
+              <p className="mx-auto mt-3 max-w-[230px] text-sm leading-6 text-[#516f90]">
+                Drop files here, or <button className="font-bold text-[#007a8a] hover:underline" type="button" onClick={() => inputRef.current?.click()}>browse</button> to attach quotations, drawings or purchase orders.
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        {attachments.length > 3 ? (
+          <button className="mt-3 block w-full text-center text-sm font-bold text-[#007a8a] hover:underline" type="button" onClick={() => setShowAll((open) => !open)}>
+            {showAll ? "Show fewer attachments" : `View all ${attachments.length} attachments`}
+          </button>
+        ) : null}
+      </CollapsiblePanel>
+
+      {preview && companyId ? <AttachmentPreviewModal companyId={companyId} attachment={preview} onClose={() => setPreview(null)} /> : null}
+    </>
+  );
+}
+
+function AttachmentPreviewModal({ companyId, attachment, onClose }: { companyId: string; attachment: CompanyAttachment; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const source = attachmentUrl(companyId, attachment, "raw");
+  return (
+    <div className="fixed inset-0 z-[120] grid place-items-center bg-[#111827]/70 p-4" onClick={onClose}>
+      <div className="flex max-h-[92vh] w-full max-w-[920px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3 border-b border-[#dbe4ed] px-5 py-3">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-bold text-[#213343]">{attachment.filename}</h2>
+            <p className="text-xs text-[#8293a6]">{formatBytes(attachment.size)} · {new Date(attachment.createdAt).toLocaleString()}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <a className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-1.5 text-sm font-semibold text-[#213343] hover:bg-[#f7f9fb]" href={attachmentUrl(companyId, attachment, "raw", true)}>
+              <Download className="h-4 w-4" /> Download
+            </a>
+            <button className="grid h-9 w-9 place-items-center rounded-md text-[#516f90] hover:bg-[#f1f5f9]" type="button" onClick={onClose} aria-label="Close preview">
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-[#f7f9fb] p-4">
+          {isPreviewableImage(attachment.mimeType) ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img alt={attachment.filename} className="mx-auto max-h-[72vh] w-auto max-w-full rounded-md object-contain shadow" src={source} />
+          ) : isPdf(attachment.mimeType) ? (
+            <iframe className="h-[72vh] w-full rounded-md border border-[#dbe4ed] bg-white" src={source} title={attachment.filename} />
+          ) : (
+            <p className="py-10 text-center text-sm text-[#516f90]">This file type has no preview. Use Download to open it.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

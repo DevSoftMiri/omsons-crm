@@ -3,7 +3,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, visibleOwnerIds } from "../common/access-scope";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
 
-const include = { contact: { select: { id: true, firstName: true, lastName: true, email: true } }, actor: { select: { id: true, name: true } }, company: { select: { id: true, name: true } } };
+const include = { contact: { select: { id: true, firstName: true, lastName: true, email: true } }, actor: { select: { id: true, name: true, email: true } }, company: { select: { id: true, name: true } }, attachments: true };
 const statuses = ["Sent", "Received", "Replied", "Bounced", "Scheduled", "No response"];
 
 @Injectable()

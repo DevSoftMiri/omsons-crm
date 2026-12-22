@@ -19,11 +19,13 @@
     "test:account-board": "tsx --test test/account-board.test.ts",
     "test:account-board:integration": "tsx --test test/account-board.integration.test.ts",
     "test:tasks": "tsx --test test/tasks-dates.test.ts",
+    "test:mail": "tsx --test test/mail-matching.test.ts test/mime-builder.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "seed": "node prisma/seed.js",
     "seed:products": "node prisma/seed-products.js",
-    "contacts:delete-all": "node prisma/delete-all-contacts.js"
+    "contacts:delete-all": "node prisma/delete-all-contacts.js",
+    "test:attachments": "tsx --test test/attachment-storage.test.ts"
   },
   "dependencies": {
     "@nestjs/bullmq": "^10.2.3",

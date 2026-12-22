@@ -32,7 +32,9 @@ model User {
   meetings         Meeting[]
   notes            Note[]
   createdSegments  Segment[]  @relation("SegmentCreator")
-  tasks            Task[]
+  tasks            Task[]     @relation("TaskAssignee")
+  mailAccounts     MailAccount[]
+  createdTasks     Task[]     @relation("TaskCreator")
   manager          User?      @relation("UserHierarchy", fields: [managerId], references: [id])
   reports          User[]     @relation("UserHierarchy")
   roles            UserRole[]
@@ -42,6 +44,7 @@ model User {
   calls            Call[]
   emails           Email[]
   companyActivityEvents CompanyActivityEvent[]
+  uploadedAttachments   CompanyAttachment[] @relation("CompanyAttachmentUploader")
 
   @@index([email])
   @@index([isActive])
@@ -158,6 +161,7 @@ model Company {
   notes                      Note[]
   tasks                      Task[]
   activityEvents             CompanyActivityEvent[]
+  attachments                CompanyAttachment[]
 
   @@index([name])
   @@index([city, state])
@@ -428,12 +432,27 @@ model Email {
   toAddress   String?
   body        String?
   threadId    String?
+  mailAccountId     String?
+  providerMessageId String?
+  providerThreadId  String?
+  fromAddress       String?
+  ccAddresses       String[]  @default([])
+  bccAddresses      String[]  @default([])
+  bodyHtml          String?
+  bodyText          String?
+  syncState         String    @default("LOGGED")
+  errorMessage      String?
+  sentAt            DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   company     Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   contact     Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
   actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  mailAccount MailAccount? @relation(fields: [mailAccountId], references: [id], onDelete: SetNull)
+  attachments EmailAttachment[]
 
+  @@unique([mailAccountId, providerMessageId])
+  @@index([providerThreadId])
   @@index([companyId, activityAt])
   @@index([contactId, activityAt])
   @@index([actorId, activityAt])
@@ -505,11 +524,14 @@ model Task {
   notes      String?
   status     TaskStatus @default(TODO)
   contactId  String?
-  assignee   User?      @relation(fields: [assigneeId], references: [id])
+  createdById String?
+  assignee   User?      @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdBy  User?      @relation("TaskCreator", fields: [createdById], references: [id])
   company    Company?   @relation(fields: [companyId], references: [id])
   contact    Contact?   @relation(fields: [contactId], references: [id])
   lead       Lead?      @relation(fields: [leadId], references: [id])
 
+  @@index([createdById])
   @@index([dueAt])
   @@index([doneAt])
   @@index([companyId, doneAt, dueAt])
@@ -769,4 +791,83 @@ model AccountBoardPlacement {
   column AccountBoardColumn @relation(fields: [columnId], references: [id], onDelete: Cascade)
   @@unique([ownerId, companyId])
   @@index([columnId])
+}
+
+enum MailProvider {
+  GMAIL
+  MICROSOFT
+}
+
+enum MailAccountStatus {
+  CONNECTED
+  NEEDS_RECONSENT
+  REVOKED
+}
+
+// One connected mailbox per user per provider. The address always equals the
+// User.email the CRM account was created with; the OAuth callback refuses any
+// other mailbox. Tokens are stored as AES-256-GCM ciphertext, never plaintext.
+model MailAccount {
+  id                String            @id @default(cuid())
+  userId            String
+  provider          MailProvider
+  address           String
+  accessToken       String?
+  refreshToken      String?
+  tokenExpiresAt    DateTime?
+  scopes            String[]          @default([])
+  status            MailAccountStatus @default(CONNECTED)
+  syncCursor        String?
+  lastSyncedAt      DateTime?
+  lastSyncError     String?
+  initialSyncDoneAt DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emails            Email[]
+
+  @@unique([userId, provider])
+  @@index([status])
+  @@index([address])
+}
+
+// Metadata only. Inbound attachment bytes stay at the provider and are streamed
+// on demand, so the CRM needs no blob store.
+model EmailAttachment {
+  id                   String   @id @default(cuid())
+  emailId              String
+  filename             String
+  mimeType             String
+  size                 Int      @default(0)
+  providerAttachmentId String?
+  inline               Boolean  @default(false)
+  contentId            String?
+  createdAt            DateTime @default(now())
+  email                Email    @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@index([emailId])
+}
+
+// Files a user uploads to an account. The bytes live on the API's own disk
+// under FILE_STORAGE_DIR, not in Postgres: a 20 MB drawing in a row would
+// slow every query that touches the table, and Supabase bills database size.
+// storageKey is the path relative to that directory.
+model CompanyAttachment {
+  id           String   @id @default(cuid())
+  companyId    String
+  filename     String
+  mimeType     String
+  size         Int
+  storageKey   String
+  // A small JPEG rendered in the browser at upload time, so the card can show
+  // a preview without ever downloading the full-size original.
+  thumbnailKey String?
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  uploadedBy User?   @relation("CompanyAttachmentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([uploadedById])
 }

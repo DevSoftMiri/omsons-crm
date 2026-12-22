@@ -29,6 +29,8 @@ import { ReportsModule } from "./reports/reports.module";
 import { CompanyActivityModule } from "./company-activity/company-activity.module";
 import { CallsModule } from "./calls/calls.module";
 import { EmailsModule } from "./emails/emails.module";
+import { MailModule } from "./mail/mail.module";
+import { AttachmentsModule } from "./attachments/attachments.module";
 
 const crmCrudModules = [
   ["RolesModule", "roles"],
@@ -78,6 +80,8 @@ const queueModules = queueEnabled ? [
     CompanyActivityModule,
     CallsModule,
     EmailsModule,
+    MailModule,
+    AttachmentsModule,
     DashboardModule,
     SegmentsModule,
     AuditLogsModule,

@@ -3,10 +3,13 @@
 import {
   Bell,
   BarChart3,
+  BellOff,
   CalendarDays,
+  Check,
   CheckSquare,
   ClipboardList,
   ChevronDown,
+  Clock,
   Home,
   Menu,
   Phone,
@@ -20,6 +23,52 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
+import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
+
+const SNOOZE_PRESETS = [
+  ["15 min", 15],
+  ["1 hour", 60],
+  ["3 hours", 180],
+] as const;
+
+const STATUS_PRESETS = [
+  ["To do", "TODO"],
+  ["In progress", "IN_PROGRESS"],
+  ["Waiting", "WAITING"],
+] as const;
+
+// "/" is the login route, which sends a signed-in user on to /dashboard, so
+// Home has to match both. Every other entry matches its own page and anything
+// nested under it, and placeholder "#" entries never match.
+const isActivePath = (pathname: string, href: string) => {
+  if (href === "/dashboard") return pathname === "/" || pathname === "/dashboard";
+  if (!href || href === "#") return false;
+  return pathname === href || pathname.startsWith(`${href}/`);
+};
+
+const toLocalInputValue = (date: Date) => {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const describeDue = (value?: string | null) => {
+  if (!value) return { label: "No time set", overdue: false };
+  const target = new Date(value);
+  if (Number.isNaN(target.getTime())) return { label: "No time set", overdue: false };
+  const diff = target.getTime() - Date.now();
+  const overdue = diff < 0;
+  const minutes = Math.round(Math.abs(diff) / 60000);
+  const amount =
+    minutes < 1
+      ? "just now"
+      : minutes < 60
+        ? `${minutes} min`
+        : minutes < 1440
+          ? `${Math.round(minutes / 60)} hr`
+          : `${Math.round(minutes / 1440)} day${Math.round(minutes / 1440) === 1 ? "" : "s"}`;
+  if (minutes < 1) return { label: "Due now", overdue };
+  return { label: overdue ? `Overdue by ${amount}` : `In ${amount}`, overdue };
+};
 
 const navigationItems = [
   ["Contacts", Phone, "/contacts"],
@@ -73,6 +122,13 @@ export function AppShell({
     }>
   >([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [busyReminderId, setBusyReminderId] = useState<string | null>(null);
+  const [reminderError, setReminderError] = useState("");
+  const [openPanel, setOpenPanel] = useState<{
+    id: string;
+    type: "snooze" | "status";
+  } | null>(null);
+  const [customSnooze, setCustomSnooze] = useState("");
   const [showSetupPrompt] = useState(false);
   const createMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -163,6 +219,81 @@ export function AppShell({
     };
   }, [user]);
 
+  useEffect(() => {
+    if (!notificationsOpen) {
+      setOpenPanel(null);
+      setReminderError("");
+    }
+  }, [notificationsOpen]);
+
+  // A reminder row can be completed, re-scheduled or moved to another status
+  // without leaving the panel. Each of these is a PATCH on the task; the row is
+  // dropped locally so the list matches what the next poll will return.
+  const patchTask = async (id: string, body: Record<string, unknown>) => {
+    setBusyReminderId(id);
+    setReminderError("");
+    try {
+      const response = await fetch(`${apiUrl}/tasks/${id}`, {
+        method: "PATCH",
+        headers: createHeaders(createIdempotencyKey()),
+        body: JSON.stringify(body),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = Array.isArray(payload?.message)
+          ? payload.message.join(", ")
+          : payload?.message;
+        throw new Error(message || "Unable to update this task");
+      }
+      setReminders((current) =>
+        current.filter((item) => !(item.kind === "task" && item.id === id)),
+      );
+      setOpenPanel(null);
+      setCustomSnooze("");
+    } catch (caught) {
+      setReminderError(
+        caught instanceof Error ? caught.message : "Unable to update this task",
+      );
+    } finally {
+      setBusyReminderId(null);
+    }
+  };
+
+  const snoozeTask = (id: string, minutes: number) =>
+    patchTask(id, {
+      reminderAt: new Date(Date.now() + minutes * 60000).toISOString(),
+    });
+
+  const snoozeTaskUntil = (id: string, value: string) => {
+    const target = new Date(value);
+    if (Number.isNaN(target.getTime())) {
+      setReminderError("Pick a valid date and time");
+      return;
+    }
+    if (target.getTime() <= Date.now()) {
+      setReminderError("Pick a time in the future");
+      return;
+    }
+    return patchTask(id, { reminderAt: target.toISOString() });
+  };
+
+  const dismissMeeting = async (meetingId: string) => {
+    setBusyReminderId(meetingId);
+    try {
+      await fetch(`${apiUrl}/meetings/${meetingId}/reminders/dismiss`, {
+        method: "POST",
+        headers: createHeaders(createIdempotencyKey()),
+      });
+      setReminders((current) =>
+        current.filter((reminder) => reminder.meetingId !== meetingId),
+      );
+    } catch {
+      setReminderError("Unable to dismiss this reminder");
+    } finally {
+      setBusyReminderId(null);
+    }
+  };
+
   if (loading)
     return (
       <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">
@@ -202,8 +333,8 @@ export function AppShell({
 
         <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 [scrollbar-color:#5b5f64_transparent] [scrollbar-width:thin]">
           <Link
-            className={`mb-4 flex items-center rounded-md py-2.5 text-sm ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} ${pathname === "/" ? "bg-[#666666] text-white" : "text-white/85 hover:bg-white/10"}`}
-            href="/"
+            className={`mb-4 flex items-center rounded-md py-2.5 text-sm transition ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} ${isActivePath(pathname, "/dashboard") ? "bg-[#666666] text-white" : "text-white/85 hover:bg-white/10"}`}
+            href="/dashboard"
             onClick={() => setMobileNavOpen(false)}
           >
             <Home className="h-4 w-4" />
@@ -214,24 +345,7 @@ export function AppShell({
             <div className="space-y-1">
               {[...navigationItems, ...adminNavigation].map(
                 ([label, Icon, href]) => {
-                  const active =
-                    href === "/deals"
-                      ? pathname.startsWith("/deals")
-                      : href === "/companies"
-                        ? pathname.startsWith("/companies")
-                        : href === "/products"
-                          ? pathname.startsWith("/products")
-                          : href === "/meetings"
-                            ? pathname.startsWith("/meetings")
-                          : href === "/reports"
-                            ? pathname.startsWith("/reports")
-                            : href === "/tasks"
-                              ? pathname.startsWith("/tasks")
-                              : href === "/segments"
-                                ? pathname.startsWith("/segments")
-                                : href === "/users"
-                                  ? pathname.startsWith("/users")
-                                  : false;
+                  const active = isActivePath(pathname, href);
                   return (
                     <Link
                       className={`flex items-center rounded-md py-2.5 text-sm transition ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} ${
@@ -337,7 +451,7 @@ export function AppShell({
                 </div>
               ) : null}
             </div>
-            {[Phone, Store, CheckSquare, Settings].map((Icon, index) => (
+            {[Phone, Store, CheckSquare].map((Icon, index) => (
               <button
                 className="relative hidden rounded-md p-1.5 text-white/90 hover:bg-white/10 sm:block"
                 key={index}
@@ -346,6 +460,13 @@ export function AppShell({
                 <Icon className="h-4 w-4" />
               </button>
             ))}
+            <Link
+              className="relative hidden rounded-md p-1.5 text-white/90 hover:bg-white/10 sm:block"
+              href="/settings/email"
+              aria-label="Email settings"
+            >
+              <Settings className="h-4 w-4" />
+            </Link>
             <div className="relative hidden sm:block" ref={notificationsRef}>
               <button
                 className="relative rounded-md p-1.5 text-white/90 hover:bg-white/10"
@@ -362,67 +483,240 @@ export function AppShell({
                 ) : null}
               </button>
               {notificationsOpen ? (
-                <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-[#e2e7ec] bg-white p-3 text-[#213343] shadow-2xl">
-                  <div className="flex items-center justify-between border-b pb-2">
-                    <strong>Notifications</strong>
+                <div className="absolute right-0 top-11 z-50 w-[22rem] overflow-hidden rounded-2xl border border-[#e2e7ec] bg-white text-[#213343] shadow-[0_20px_50px_-12px_rgba(33,51,67,0.35)]">
+                  <div className="flex items-center justify-between border-b border-[#eef1f4] px-4 py-3">
+                    <strong className="text-[15px] tracking-tight">
+                      Notifications
+                    </strong>
                     {reminders.length ? (
-                      <span className="text-xs text-[#718096]">
+                      <span className="rounded-full bg-[#eef6f6] px-2 py-0.5 text-[11px] font-semibold text-[#005b5d]">
                         {reminders.length} reminder
                         {reminders.length === 1 ? "" : "s"}
                       </span>
                     ) : null}
                   </div>
+                  {reminderError ? (
+                    <p className="border-b border-[#fadcd4] bg-[#fef3f0] px-4 py-2 text-xs font-medium text-[#b23c17]">
+                      {reminderError}
+                    </p>
+                  ) : null}
                   {reminders.length ? (
-                    <div className="max-h-80 overflow-y-auto">
+                    <div className="max-h-[26rem] overflow-y-auto">
                       {reminders.map((item) => {
                         const contactName = item.contact
                           ? `${item.contact.firstName ?? ""} ${item.contact.lastName ?? ""}`.trim()
                           : "";
+                        const isMeeting = item.kind === "meeting";
+                        const timing = describeDue(item.dueAt);
+                        const busy = busyReminderId === (isMeeting ? item.meetingId : item.id);
+                        const panel =
+                          openPanel?.id === item.id ? openPanel.type : null;
+                        const meta = [item.company?.name, contactName, item.location]
+                          .filter(Boolean)
+                          .join(" · ");
                         return (
-                          <div className="border-b px-1 py-3 last:border-0" key={item.id}>
-                            <Link
-                              className="block hover:bg-[#f7f9fb]"
-                              href={item.kind === "meeting" ? "/meetings" : "/tasks"}
-                              onClick={() => setNotificationsOpen(false)}
-                            >
-                              <p className="text-sm font-semibold">
-                                {item.kind === "meeting" ? "Meeting: " : "Task: "}
-                                {item.title}
-                              </p>
-                              <p className="mt-1 text-xs text-[#718096]">
-                                {item.kind === "meeting" ? "Scheduled" : "Reminder due"}
-                                {item.dueAt
-                                  ? ` · ${new Date(item.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}`
-                                  : ""}
-                              </p>
-                              {item.company?.name || contactName || item.location ? (
-                                <p className="mt-1 text-xs text-[#718096]">
-                                  {[item.company?.name, contactName, item.location]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </p>
-                              ) : null}
-                            </Link>
-                            {item.kind === "meeting" && item.meetingId ? (
-                              <button
-                                className="mt-2 text-xs font-semibold text-[#d94720] hover:underline"
-                                type="button"
-                                onClick={async () => {
-                                  await fetch(`${apiUrl}/meetings/${item.meetingId}/reminders/dismiss`, { method: "POST" });
-                                  setReminders((current) => current.filter((reminder) => reminder.meetingId !== item.meetingId));
-                                }}
+                          <div
+                            className={`group border-b border-[#f1f4f7] px-4 py-3 transition last:border-0 ${busy ? "opacity-60" : "hover:bg-[#fafbfc]"}`}
+                            key={item.id}
+                          >
+                            <div className="flex gap-3">
+                              <span
+                                className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg ${isMeeting ? "bg-[#eaf1fb] text-[#2b6cb0]" : "bg-[#eef6f6] text-[#005b5d]"}`}
                               >
-                                Don’t remind me again
-                              </button>
-                            ) : null}
+                                {isMeeting ? (
+                                  <CalendarDays className="h-4 w-4" />
+                                ) : (
+                                  <ClipboardList className="h-4 w-4" />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <Link
+                                  className="block"
+                                  href={isMeeting ? "/meetings" : "/tasks"}
+                                  onClick={() => setNotificationsOpen(false)}
+                                >
+                                  <p className="truncate text-sm font-semibold leading-5">
+                                    {item.title}
+                                  </p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${timing.overdue ? "bg-[#fdeceb] text-[#b23c17]" : "bg-[#eef1f4] text-[#516f90]"}`}
+                                    >
+                                      {timing.label}
+                                    </span>
+                                    <span className="text-[11px] text-[#718096]">
+                                      {item.dueAt
+                                        ? new Date(item.dueAt).toLocaleString("en-IN", {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                          })
+                                        : isMeeting
+                                          ? "Scheduled"
+                                          : "Reminder due"}
+                                    </span>
+                                  </div>
+                                  {meta ? (
+                                    <p className="mt-1 truncate text-[11px] text-[#718096]">
+                                      {meta}
+                                    </p>
+                                  ) : null}
+                                </Link>
+                                {isMeeting ? (
+                                  item.meetingId ? (
+                                    <button
+                                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#dfe3e8] px-2.5 py-1 text-[11px] font-semibold text-[#516f90] transition hover:border-[#f0b9a8] hover:bg-[#fef3f0] hover:text-[#b23c17] disabled:cursor-not-allowed"
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => dismissMeeting(item.meetingId!)}
+                                    >
+                                      <BellOff className="h-3.5 w-3.5" />
+                                      Don’t remind me again
+                                    </button>
+                                  ) : null
+                                ) : (
+                                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#005b5d] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#00494b] disabled:cursor-not-allowed disabled:opacity-60"
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        patchTask(item.id, { status: "COMPLETED" })
+                                      }
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                      Complete
+                                    </button>
+                                    <button
+                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed ${panel === "snooze" ? "border-[#005b5d] bg-[#eef6f6] text-[#005b5d]" : "border-[#dfe3e8] text-[#516f90] hover:border-[#c3ccd6] hover:bg-[#f7f9fb]"}`}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setReminderError("");
+                                        setCustomSnooze(
+                                          toLocalInputValue(
+                                            new Date(Date.now() + 60 * 60 * 1000),
+                                          ),
+                                        );
+                                        setOpenPanel(
+                                          panel === "snooze"
+                                            ? null
+                                            : { id: item.id, type: "snooze" },
+                                        );
+                                      }}
+                                    >
+                                      <Clock className="h-3.5 w-3.5" />
+                                      Snooze
+                                    </button>
+                                    <button
+                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed ${panel === "status" ? "border-[#005b5d] bg-[#eef6f6] text-[#005b5d]" : "border-[#dfe3e8] text-[#516f90] hover:border-[#c3ccd6] hover:bg-[#f7f9fb]"}`}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setReminderError("");
+                                        setOpenPanel(
+                                          panel === "status"
+                                            ? null
+                                            : { id: item.id, type: "status" },
+                                        );
+                                      }}
+                                    >
+                                      Status
+                                      <ChevronDown className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                )}
+                                {panel === "snooze" ? (
+                                  <div className="mt-2 rounded-xl border border-[#e2e7ec] bg-[#fafbfc] p-2">
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {SNOOZE_PRESETS.map(([label, minutes]) => (
+                                        <button
+                                          className="rounded-full border border-[#dfe3e8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#516f90] transition hover:border-[#005b5d] hover:text-[#005b5d]"
+                                          key={label}
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => snoozeTask(item.id, minutes)}
+                                        >
+                                          {label}
+                                        </button>
+                                      ))}
+                                      <button
+                                        className="rounded-full border border-[#dfe3e8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#516f90] transition hover:border-[#005b5d] hover:text-[#005b5d]"
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          const target = new Date();
+                                          target.setDate(target.getDate() + 1);
+                                          target.setHours(9, 0, 0, 0);
+                                          void snoozeTaskUntil(
+                                            item.id,
+                                            toLocalInputValue(target),
+                                          );
+                                        }}
+                                      >
+                                        Tomorrow 9 am
+                                      </button>
+                                    </div>
+                                    <div className="mt-2 flex items-center gap-1.5">
+                                      <input
+                                        className="min-w-0 flex-1 rounded-lg border border-[#dfe3e8] bg-white px-2 py-1 text-[11px] outline-none focus:border-[#005b5d]"
+                                        type="datetime-local"
+                                        min={toLocalInputValue(new Date())}
+                                        value={customSnooze}
+                                        onChange={(event) =>
+                                          setCustomSnooze(event.target.value)
+                                        }
+                                      />
+                                      <button
+                                        className="rounded-lg bg-[#005b5d] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#00494b] disabled:opacity-60"
+                                        type="button"
+                                        disabled={busy || !customSnooze}
+                                        onClick={() =>
+                                          void snoozeTaskUntil(item.id, customSnooze)
+                                        }
+                                      >
+                                        Set
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : null}
+                                {panel === "status" ? (
+                                  <div className="mt-2 flex flex-wrap gap-1.5 rounded-xl border border-[#e2e7ec] bg-[#fafbfc] p-2">
+                                    {STATUS_PRESETS.map(([label, value]) => (
+                                      <button
+                                        className="rounded-full border border-[#dfe3e8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#516f90] transition hover:border-[#005b5d] hover:text-[#005b5d]"
+                                        key={value}
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          // The reminder has been acted on, so it
+                                          // is cleared along with the status —
+                                          // otherwise the past reminderAt would
+                                          // bring this row back on the next poll.
+                                          patchTask(item.id, {
+                                            status: value,
+                                            reminderAt: null,
+                                          })
+                                        }
+                                      >
+                                        {label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
                           </div>
                         );
                       })}
                     </div>
                   ) : (
-                    <p className="py-6 text-center text-sm text-[#718096]">
-                      No pending reminders
-                    </p>
+                    <div className="px-4 py-10 text-center">
+                      <span className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-[#eef1f4] text-[#516f90]">
+                        <Bell className="h-5 w-5" />
+                      </span>
+                      <p className="mt-2 text-sm font-semibold">You’re all caught up</p>
+                      <p className="text-xs text-[#718096]">No pending reminders</p>
+                    </div>
                   )}
                 </div>
               ) : null}
