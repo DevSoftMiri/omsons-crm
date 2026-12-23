@@ -155,7 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return response;
       const refreshed = await refreshSession().catch(() => null);
       if (!refreshed?.ok) {
-        if (window.location.pathname !== "/") window.location.assign("/");
+        if (window.location.pathname !== "/") window.location.replace("/");
         return response;
       }
       try {
@@ -185,6 +185,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* Ignore malformed or unavailable session storage. */
     }
 
+    // No usable session: drop whatever is cached and send the browser back to
+    // the login route instead of leaving a protected page stuck on a spinner.
+    const clearSession = () => {
+      setUser(null);
+      setLoading(false);
+      try {
+        window.sessionStorage.removeItem(SESSION_USER_KEY);
+      } catch {
+        /* Ignore unavailable session storage. */
+      }
+      if (window.location.pathname !== "/") window.location.replace("/");
+    };
+
     const loadSession = async () => {
       let response = await requestWithTimeout(`${API_URL}/auth/me`, {
         credentials: "include",
@@ -197,30 +210,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
       }
       if (response.ok) {
-        const nextUser = (await response.json()) as CurrentUser;
+        const nextUser = (await response.json().catch(() => null)) as
+          | CurrentUser
+          | null;
         if (nextUser?.id) {
           setUser(nextUser);
-          window.sessionStorage.setItem(
-            SESSION_USER_KEY,
-            JSON.stringify(nextUser),
-          );
+          try {
+            window.sessionStorage.setItem(
+              SESSION_USER_KEY,
+              JSON.stringify(nextUser),
+            );
+          } catch {
+            /* Ignore unavailable session storage. */
+          }
         } else {
-          setUser(null);
-          window.sessionStorage.removeItem(SESSION_USER_KEY);
-          if (window.location.pathname !== "/") window.location.assign("/");
+          clearSession();
         }
-      } else if (response.status === 401) {
-        setUser(null);
-        window.sessionStorage.removeItem(SESSION_USER_KEY);
-        if (window.location.pathname !== "/") window.location.assign("/");
+      } else if (response.status === 401 || !hasCachedUser) {
+        // 401 means the session is gone. Any other failure with nothing cached
+        // leaves us with no user to render, so the login screen is the only
+        // sensible destination.
+        clearSession();
       }
     };
     loadSession()
       .catch(() => {
         /* Keep a cached session visible while the API is temporarily unavailable. */
+        if (!hasCachedUser) clearSession();
       })
       .finally(() => {
-        if (!hasCachedUser) setLoading(false);
+        setLoading(false);
       });
     return () => {
       window.fetch = originalFetch;

@@ -5,18 +5,31 @@ import { AppShell } from '@/components/layout/app-shell';
 import { CrmPageFrame, ViewToggle } from '@/components/ui/crm-page-template';
 import { createHeaders, createIdempotencyKey } from '@/lib/idempotency';
 import {
+  currencyOptionLabel,
+  DEFAULT_CURRENCY,
+  formatMoney,
+  formatTotals,
+  MAJOR_CURRENCIES,
+  scaleTotals,
+  sumByCurrency,
+} from '@/lib/currency';
+import {
+  downloadXlsx,
+  type XlsxColumn,
+  type XlsxValue,
+} from '@/lib/xlsx';
+import {
   CalendarCheck,
   CalendarDays,
   ChevronDown,
   Download,
-  IndianRupee,
+  Coins,
   Info,
   EllipsisVertical,
   Filter,
   GitFork,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings,
   Table2,
@@ -57,6 +70,7 @@ type Deal = {
   stage: string;
   pipeline: string;
   amount?: number | null;
+  currency?: string | null;
   closeDate?: string | null;
   createdAt: string;
   owner?: { name: string } | null;
@@ -176,6 +190,107 @@ const dealSortOptions = [
   { value: 'daysInStage', label: 'Days in current stage' },
 ];
 
+// --- Board filters -------------------------------------------------------
+// Each filter row keeps its own operator plus whatever that operator needs: a
+// list of owner names, or one/two dates. A row only narrows the board once it
+// holds everything its operator requires, so opening a menu changes nothing
+// until a value is picked.
+type DealFilter = { operator: string; values: string[]; from: string; to: string };
+type DealFilters = Record<string, DealFilter>;
+
+const FILTER_PROPERTIES = [
+  'Lead owner',
+  'Create date',
+  'Last activity date',
+  'Close date',
+] as const;
+
+const DATE_FILTER_FIELDS: Record<string, 'createdAt' | 'lastActivityAt' | 'closeDate'> = {
+  'Create date': 'createdAt',
+  'Last activity date': 'lastActivityAt',
+  'Close date': 'closeDate',
+};
+
+const OWNER_FILTER_OPERATORS = [
+  'is any of',
+  'is none of',
+  'is known',
+  'is unknown',
+];
+const DATE_FILTER_OPERATORS = [
+  'is equal to',
+  'is before',
+  'is after',
+  'is between',
+  'is known',
+  'is unknown',
+];
+
+const filterOperatorsFor = (property: string) =>
+  property in DATE_FILTER_FIELDS ? DATE_FILTER_OPERATORS : OWNER_FILTER_OPERATORS;
+
+const emptyFilter = (property: string): DealFilter => ({
+  operator: filterOperatorsFor(property)[0],
+  values: [],
+  from: '',
+  to: '',
+});
+
+const dealOwnerName = (deal: Deal) =>
+  deal.owner?.name ?? deal.company?.owner?.name ?? '';
+
+const dayStart = (value: string) => {
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? null : date.getTime();
+};
+const dayEnd = (value: string) => {
+  const start = dayStart(value);
+  return start === null ? null : start + 86399999;
+};
+
+// True when the filter has enough input to actually narrow the list.
+const isFilterActive = (property: string, filter?: DealFilter) => {
+  if (!filter) return false;
+  if (filter.operator === 'is known' || filter.operator === 'is unknown')
+    return true;
+  if (property in DATE_FILTER_FIELDS)
+    return filter.operator === 'is between'
+      ? Boolean(filter.from && filter.to)
+      : Boolean(filter.from);
+  return filter.values.length > 0;
+};
+
+const dealMatchesFilter = (
+  deal: Deal,
+  property: string,
+  filter: DealFilter,
+) => {
+  const dateField = DATE_FILTER_FIELDS[property];
+  if (!dateField) {
+    const name = dealOwnerName(deal);
+    if (filter.operator === 'is known') return Boolean(name);
+    if (filter.operator === 'is unknown') return !name;
+    if (filter.operator === 'is none of') return !filter.values.includes(name);
+    return filter.values.includes(name);
+  }
+  const raw = deal[dateField];
+  const parsed = raw ? new Date(raw).getTime() : Number.NaN;
+  const time = Number.isNaN(parsed) ? null : parsed;
+  if (filter.operator === 'is known') return time !== null;
+  if (filter.operator === 'is unknown') return time === null;
+  if (time === null) return false;
+  const from = dayStart(filter.from);
+  const fromEnd = dayEnd(filter.from);
+  const to = dayEnd(filter.to);
+  if (from === null || fromEnd === null) return true;
+  if (filter.operator === 'is equal to') return time >= from && time <= fromEnd;
+  if (filter.operator === 'is before') return time < from;
+  if (filter.operator === 'is after') return time > fromEnd;
+  if (filter.operator === 'is between')
+    return to === null ? true : time >= from && time <= to;
+  return true;
+};
+
 export function DealsPage() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
@@ -191,6 +306,7 @@ export function DealsPage() {
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealName, setDealName] = useState('');
   const [dealAmount, setDealAmount] = useState('');
+  const [dealCurrency, setDealCurrency] = useState(DEFAULT_CURRENCY);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const [selectedContactId, setSelectedContactId] = useState('');
@@ -207,6 +323,8 @@ export function DealsPage() {
   const [activityContacts, setActivityContacts] = useState<MeetingOption[]>([]);
   const [createError, setCreateError] = useState('');
   const [filtersVisible, setFiltersVisible] = useState(false);
+  const [dealFilters, setDealFilters] = useState<DealFilters>({});
+  const filterBarRef = useRef<HTMLDivElement>(null);
   const [sortBy, setSortBy] = useState('name');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
@@ -235,11 +353,25 @@ export function DealsPage() {
     () => dealSearch.trim().toLowerCase().split(/\s+/).filter(Boolean),
     [dealSearch],
   );
+  // Only rows with a usable operator/value pair take part in the filtering.
+  const activeFilters = useMemo(
+    () =>
+      FILTER_PROPERTIES.flatMap((property) =>
+        isFilterActive(property, dealFilters[property])
+          ? [[property, dealFilters[property]] as const]
+          : [],
+      ),
+    [dealFilters],
+  );
   const visibleDeals = useMemo(() => {
     if (loadedContext !== requestContext) return [];
-    const scoped = deals.filter(
-      (deal) => dealScope !== 'mine' || deal.ownerId === user?.id,
-    );
+    const scoped = deals
+      .filter((deal) => dealScope !== 'mine' || deal.ownerId === user?.id)
+      .filter((deal) =>
+        activeFilters.every(([property, filter]) =>
+          dealMatchesFilter(deal, property, filter),
+        ),
+      );
     if (!dealSearchTerms.length) return scoped;
     return scoped.filter((deal) => {
       const haystack = [
@@ -271,8 +403,36 @@ export function DealsPage() {
     dealScope,
     user?.id,
     dealSearchTerms,
+    activeFilters,
   ]);
+  // Owner choices come from the deals actually loaded for this pipeline/scope,
+  // so the menu never offers a value that cannot match anything.
+  const ownerFilterOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const deal of deals) {
+      const name = dealOwnerName(deal);
+      if (name) names.add(name);
+    }
+    return [...names].sort((left, right) => left.localeCompare(right));
+  }, [deals]);
   const showDealsLoading = dealsLoading || loadedContext !== requestContext;
+  // Close an open filter menu on an outside click or Escape.
+  useEffect(() => {
+    if (!activeProperty) return;
+    const closeOnOutside = (event: MouseEvent) => {
+      if (!filterBarRef.current?.contains(event.target as Node))
+        setActiveProperty(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActiveProperty(null);
+    };
+    document.addEventListener('mousedown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [activeProperty]);
   useEffect(() => {
     setCompaniesLoading(true);
     void fetch(`${API_URL}/companies?limit=100`)
@@ -335,6 +495,47 @@ export function DealsPage() {
         setActivityContacts([]);
       });
   }, [user]);
+  // Exports exactly what the board is showing: current scope, search and
+  // filters included. Dates go out as real dates and amounts as numbers, so
+  // Excel can sort and total them without any cleanup.
+  const exportDeals = () => {
+    const asDate = (value?: string | null) => {
+      if (!value) return null;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
+    };
+    const columns: Array<[XlsxColumn, (deal: Deal) => XlsxValue]> = [
+      [{ header: 'Lead name', width: 30 }, (deal) => deal.name],
+      [{ header: 'Account', width: 26 }, (deal) => deal.company?.name ?? ''],
+      [
+        { header: 'Contact', width: 22 },
+        (deal) =>
+          deal.contact
+            ? `${deal.contact.firstName} ${deal.contact.lastName ?? ''}`.trim()
+            : '',
+      ],
+      [{ header: 'Stage', width: 18 }, (deal) => deal.stage],
+      [{ header: 'Pipeline', width: 18 }, (deal) => deal.pipeline],
+      [{ header: 'Amount', width: 14 }, (deal) => deal.amount ?? null],
+      [
+        { header: 'Probability (%)', width: 14 },
+        (deal) => deal.probability ?? null,
+      ],
+      [{ header: 'Lead owner', width: 20 }, (deal) => dealOwnerName(deal)],
+      [{ header: 'Create date', width: 14 }, (deal) => asDate(deal.createdAt)],
+      [
+        { header: 'Last activity date', width: 18 },
+        (deal) => asDate(deal.lastActivityAt),
+      ],
+      [{ header: 'Close date', width: 14 }, (deal) => asDate(deal.closeDate)],
+    ];
+    downloadXlsx({
+      fileName: `leads-${todayDateInput()}.xlsx`,
+      sheetName: selectedPipeline?.name ?? 'Leads',
+      columns: columns.map(([column]) => column),
+      rows: sortedDeals.map((deal) => columns.map(([, read]) => read(deal))),
+    });
+  };
   const openActivityForm = (
     kind: NonNullable<typeof activityForm>,
     deal: Deal,
@@ -343,7 +544,14 @@ export function DealsPage() {
     setActivityForm(kind);
   };
   const loadDeals = useCallback(
-    async (pipelineName?: string, signal?: AbortSignal) => {
+    // `quiet` refreshes in the background: the board keeps its cards and only
+    // the refresh button spins. Dragging a card uses it, so moving a lead never
+    // blanks the board behind a "Loading deals..." message.
+    async (
+      pipelineName?: string,
+      signal?: AbortSignal,
+      options?: { quiet?: boolean },
+    ) => {
       if (!user?.id || activeContext.current !== requestContext) return;
       const sequence = ++requestSequence.current;
       const isCurrent = () =>
@@ -351,7 +559,7 @@ export function DealsPage() {
         activeContext.current === requestContext &&
         requestSequence.current === sequence;
       setDealsRefreshing(true);
-      setDealsLoading(true);
+      if (!options?.quiet) setDealsLoading(true);
       setDealsError('');
       try {
         const response = await fetch(
@@ -384,6 +592,9 @@ export function DealsPage() {
         setLoadedContext(requestContext);
       } catch (caught) {
         if (!isCurrent() || isAbortError(caught)) return;
+        // A background refresh that fails leaves what is on screen alone: the
+        // change it was following up on already succeeded.
+        if (options?.quiet) return;
         setDeals([]);
         setLoadedContext(requestContext);
         setDealsError(
@@ -443,14 +654,41 @@ export function DealsPage() {
   );
 
   return (
-    <AppShell>
-      <CrmPageFrame aria-busy={showDealsLoading} className="p-4">
+    // compact keeps the shell's main area at exactly one viewport minus the
+    // top bar, so the window itself never scrolls; the board columns and the
+    // board's own horizontal strip do all the scrolling.
+    <AppShell compact>
+      <CrmPageFrame
+        aria-busy={showDealsLoading}
+        className="flex h-full min-h-0 flex-col p-4"
+      >
         <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-medium text-[#111827]">Leads</h1>
             <ChevronDown className="h-4 w-4" />
+            <span className="ml-1 inline-flex rounded-full bg-[#f2f5f8] px-4 py-1.5 text-sm font-bold">
+              {visibleDeals.length} deals
+              {(dealSearchTerms.length || activeFilters.length) &&
+              visibleDeals.length !== deals.length
+                ? ` of ${deals.length}`
+                : ''}
+            </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <CircleButton
+              icon={RefreshCw}
+              label="Refresh"
+              onClick={() => void loadDeals(selectedPipeline?.name)}
+              spinning={dealsRefreshing}
+            />
+            <button
+              className="inline-flex items-center gap-2 rounded-full border border-[#dbe4ed] px-5 py-2.5 text-sm font-bold"
+              onClick={() => exportDeals()}
+              type="button"
+            >
+              <Download className="h-4 w-4" />
+              Export
+            </button>
             <CircleButton icon={EllipsisVertical} label="More" />
             <CircleButton icon={GitFork} label="Automation" />
             <div className="relative">
@@ -547,6 +785,11 @@ export function DealsPage() {
             >
               <Filter className="h-4 w-4" />
               Filter
+              {activeFilters.length ? (
+                <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#ff5c35] px-1 text-xs font-bold text-white">
+                  {activeFilters.length}
+                </span>
+              ) : null}
             </button>
             <SortMenu
               options={dealSortOptions}
@@ -634,16 +877,14 @@ export function DealsPage() {
         </div>
 
         {filtersVisible ? (
-          <div className="relative flex flex-wrap items-center gap-8 border-b border-[#e5e7eb] px-2 pb-4 text-sm font-bold text-[#202020]">
-            {[
-              'Lead owner',
-              'Create date',
-              'Last activity date',
-              'Close date',
-            ].map((property) => (
+          <div
+            className="relative flex flex-wrap items-center gap-8 border-b border-[#e5e7eb] px-2 pb-4 text-sm font-bold text-[#202020]"
+            ref={filterBarRef}
+          >
+            {FILTER_PROPERTIES.map((property) => (
               <div className="relative" key={property}>
                 <button
-                  className="inline-flex items-center gap-1"
+                  className={`inline-flex items-center gap-1 ${isFilterActive(property, dealFilters[property]) ? 'text-[#ff5c35]' : ''}`}
                   onClick={() =>
                     setActiveProperty(
                       activeProperty === property ? null : property,
@@ -655,10 +896,40 @@ export function DealsPage() {
                   <ChevronDown className="h-3 w-3" />
                 </button>
                 {activeProperty === property ? (
-                  <PropertyFilter property={property} />
+                  <PropertyFilter
+                    property={property}
+                    filter={dealFilters[property] ?? emptyFilter(property)}
+                    ownerOptions={ownerFilterOptions}
+                    onChange={(next) =>
+                      setDealFilters((current) => ({
+                        ...current,
+                        [property]: next,
+                      }))
+                    }
+                    onClear={() =>
+                      setDealFilters((current) => {
+                        const next = { ...current };
+                        delete next[property];
+                        return next;
+                      })
+                    }
+                    onClose={() => setActiveProperty(null)}
+                  />
                 ) : null}
               </div>
             ))}
+            {activeFilters.length ? (
+              <button
+                className="text-[#006b70] underline"
+                onClick={() => {
+                  setDealFilters({});
+                  setActiveProperty(null);
+                }}
+                type="button"
+              >
+                Clear all filters
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -681,7 +952,26 @@ export function DealsPage() {
             </button>
           </div>
         ) : visibleDeals.length === 0 ? (
-          dealSearchTerms.length ? (
+          activeFilters.length ? (
+            <div className="px-2 py-14 text-center">
+              <p className="text-base font-semibold text-[#213343]">
+                No leads match the current filters
+              </p>
+              <p className="mt-1 text-sm text-[#516f90]">
+                Adjust or clear the filters to see all {deals.length} leads.
+              </p>
+              <button
+                className="mt-4 rounded-full border border-[#dbe4ed] bg-white px-5 py-2 text-sm font-semibold text-[#213343] hover:border-[#1683ff]"
+                onClick={() => {
+                  setDealFilters({});
+                  setActiveProperty(null);
+                }}
+                type="button"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : dealSearchTerms.length ? (
             <div className="px-2 py-14 text-center">
               <p className="text-base font-semibold text-[#213343]">
                 No deals match “{dealSearch.trim()}”
@@ -734,7 +1024,9 @@ export function DealsPage() {
                   );
                 });
               }}
-              onDealUpdated={() => loadDeals(selectedPipeline?.name)}
+              onDealUpdated={() =>
+                loadDeals(selectedPipeline?.name, undefined, { quiet: true })
+              }
               stages={selectedPipeline?.stages ?? []}
               onDealWon={() => setConfettiKey((key) => key + 1)}
               onEditDeal={(deal) => setEditingDeal(deal)}
@@ -743,27 +1035,6 @@ export function DealsPage() {
             <DealsTableEmpty deals={sortedDeals} />
           ))}
 
-        <div className="flex items-center justify-between border-t border-[#dbe4ed] px-2 py-3">
-          <span className="inline-flex rounded-full bg-[#f2f5f8] px-6 py-3 text-sm font-bold">
-            {visibleDeals.length} deals
-            {dealSearchTerms.length && visibleDeals.length !== deals.length
-              ? ` of ${deals.length}`
-              : ''}
-          </span>
-          <div className="flex items-center gap-3">
-            <CircleButton
-              icon={RefreshCw}
-              label="Refresh"
-              onClick={() => void loadDeals(selectedPipeline?.name)}
-              spinning={dealsRefreshing}
-            />
-            <button className="inline-flex items-center gap-2 rounded-full border border-[#dbe4ed] px-5 py-3 text-sm font-bold">
-              <Download className="h-4 w-4" />
-              Export
-            </button>
-            <CircleButton icon={RotateCcw} label="Undo" />
-          </div>
-        </div>
       </CrmPageFrame>
       <ConfettiCelebration trigger={confettiKey} />
       {createOpen ? (
@@ -773,6 +1044,8 @@ export function DealsPage() {
           setDealName={setDealName}
           dealAmount={dealAmount}
           setDealAmount={setDealAmount}
+          dealCurrency={dealCurrency}
+          setDealCurrency={setDealCurrency}
           companies={companies}
           companiesLoading={companiesLoading}
           companiesError={companiesError}
@@ -813,6 +1086,7 @@ export function DealsPage() {
                       : dealAmount === ''
                         ? null
                         : Number(dealAmount),
+                  currency: dealCurrency,
                   lineItems,
                   pipelineId,
                   stageId,
@@ -828,6 +1102,7 @@ export function DealsPage() {
               await loadDeals(selectedPipeline?.name);
               setDealName('');
               setDealAmount('');
+              setDealCurrency(DEFAULT_CURRENCY);
               setSelectedContactId('');
               if (!createAnother) setCreateOpen(false);
             } catch (error) {
@@ -840,7 +1115,7 @@ export function DealsPage() {
           }}
         />
       ) : null}
-      {editingDeal ? <DealEditModal deal={editingDeal} pipelines={pipelines} companies={companies} contacts={activityContacts} onClose={() => setEditingDeal(null)} onSaved={async () => { setEditingDeal(null); await loadDeals(selectedPipeline?.name); }} /> : null}
+      {editingDeal ? <DealEditModal deal={editingDeal} pipelines={pipelines} companies={companies} onClose={() => setEditingDeal(null)} onSaved={async () => { setEditingDeal(null); await loadDeals(selectedPipeline?.name); }} /> : null}
       {activityForm === 'task' && activityDeal?.company ? (
         <TaskFormModal
           company={{
@@ -946,6 +1221,8 @@ function CreateDealModal({
   setDealName,
   dealAmount,
   setDealAmount,
+  dealCurrency,
+  setDealCurrency,
   companies,
   companiesLoading,
   companiesError,
@@ -965,6 +1242,8 @@ function CreateDealModal({
   setDealName: (value: string) => void;
   dealAmount: string;
   setDealAmount: (value: string) => void;
+  dealCurrency: string;
+  setDealCurrency: (value: string) => void;
   companies: CompanyOption[];
   companiesLoading: boolean;
   companiesError: string;
@@ -996,6 +1275,10 @@ function CreateDealModal({
     variant: CatalogVariant;
   } | null>(null);
   const [quantity, setQuantity] = useState('1');
+  // The catalogue is priced inside the CRM, so a catalogue number may not have a
+  // price yet. The unit price is therefore seeded from the catalogue but stays
+  // the seller's to type, and a line cannot be added without one.
+  const [unitPriceInput, setUnitPriceInput] = useState('');
   const [lineItems, setLineItems] = useState<DealLineItem[]>([]);
   const [lineItemError, setLineItemError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -1097,9 +1380,14 @@ function CreateDealModal({
       )
       .slice(0, 8);
   }, [catalog, productSearch]);
-  const unitPrice =
-    selectedVariant?.variant.price ??
-    Number(selectedVariant?.variant.priceLabel ?? 0);
+  const catalogPrice = (() => {
+    const variant = selectedVariant?.variant;
+    if (!variant) return null;
+    if (variant.price != null) return Number(variant.price);
+    if (variant.priceLabel) return Number(variant.priceLabel);
+    return null;
+  })();
+  const unitPrice = Number(unitPriceInput);
   const parsedQuantity = Number(quantity);
   const lineTotal = unitPrice * parsedQuantity;
   const selectedCompany = companies.find(
@@ -1145,6 +1433,14 @@ function CreateDealModal({
       );
       return;
     }
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      setLineItemError(
+        catalogPrice === null
+          ? 'This catalogue number has no price in the catalogue yet. Enter a unit price.'
+          : 'Enter a unit price greater than zero.',
+      );
+      return;
+    }
     setLineItems((current) => [
       ...current,
       {
@@ -1160,6 +1456,7 @@ function CreateDealModal({
     setSelectedVariant(null);
     setProductSearch('');
     setQuantity('1');
+    setUnitPriceInput('');
     setSuggestionsOpen(false);
     setLineItemError('');
   };
@@ -1257,7 +1554,7 @@ function CreateDealModal({
           </div>
         ) : null}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 [scrollbar-width:thin] sm:px-6 sm:py-3">
-          <div className="grid min-w-0 gap-1.5 sm:grid-cols-2">
+          <div className="create-deal-grid grid min-w-0 gap-1.5 sm:grid-cols-2">
             {field(
               'Lead name',
               <input
@@ -1267,7 +1564,7 @@ function CreateDealModal({
                 onChange={(event) => setDealName(event.target.value)}
               />,
             )}
-            <div ref={companyRef} className="relative min-w-0 sm:col-span-2">
+            <div ref={companyRef} className="relative min-w-0">
               {field(
                 'Account',
                 <input
@@ -1399,13 +1696,38 @@ function CreateDealModal({
             )}
             {field(
               'Amount',
-              <input
-                className={input}
-                min="0"
-                type="number"
-                value={dealAmount}
-                onChange={(event) => setDealAmount(event.target.value)}
-              />,
+              <div className="amount-field flex h-9 w-full items-stretch overflow-hidden rounded-lg border border-[#b8c5d1] bg-white focus-within:border-[#005c5f]">
+                <div className="relative flex items-center">
+                  <select
+                    aria-label="Currency"
+                    className="h-full cursor-pointer appearance-none border-0 bg-[#f5f8fa] pl-3 pr-7 text-sm font-semibold text-[#213343] outline-none"
+                    value={dealCurrency}
+                    onChange={(event) => setDealCurrency(event.target.value)}
+                  >
+                    {MAJOR_CURRENCIES.map((entry) => (
+                      <option
+                        key={entry.code}
+                        value={entry.code}
+                        title={entry.name}
+                      >
+                        {entry.symbol} {entry.code}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#516f90]"
+                  />
+                </div>
+                <input
+                  className="min-w-0 flex-1 border-l border-[#dbe4ed] px-3 text-sm outline-none"
+                  min="0"
+                  placeholder="0.00"
+                  type="number"
+                  value={dealAmount}
+                  onChange={(event) => setDealAmount(event.target.value)}
+                />
+              </div>,
             )}
             {field(
               'Close date',
@@ -1434,7 +1756,7 @@ function CreateDealModal({
                 <option>Low</option>
               </select>,
             )}
-            <div ref={contactRef} className="relative min-w-0">
+            <div ref={contactRef} className="relative min-w-0 sm:col-span-2">
               {field(
                 'Contact',
                 <input
@@ -1486,9 +1808,9 @@ function CreateDealModal({
               ) : null}
             </div>
             <div className="min-w-0 sm:col-span-2">
-              <h3 className="mb-1.5 text-sm font-bold">Add line item</h3>
+              <h3 className="mb-1.5 text-sm font-bold">Add product</h3>
               <div
-                className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_120px_auto]"
+                className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_130px_110px_auto]"
                 ref={lineItemRef}
               >
                 <div className="relative min-w-0">
@@ -1499,6 +1821,7 @@ function CreateDealModal({
                     onChange={(event) => {
                       setProductSearch(event.target.value);
                       setSelectedVariant(null);
+                      setUnitPriceInput('');
                       setSuggestionsOpen(true);
                     }}
                     onFocus={() => setSuggestionsOpen(true)}
@@ -1516,7 +1839,15 @@ function CreateDealModal({
                               key={variant.id}
                               type="button"
                               onClick={() => {
+                                const price =
+                                  variant.price ??
+                                  (variant.priceLabel
+                                    ? Number(variant.priceLabel)
+                                    : null);
                                 setSelectedVariant({ product, variant });
+                                setUnitPriceInput(
+                                  price == null ? '' : String(price),
+                                );
                                 setProductSearch(
                                   `${product.name} · ${variant.sku}`,
                                 );
@@ -1529,9 +1860,15 @@ function CreateDealModal({
                                 {variant.pack ? ` · Pack ${variant.pack}` : ''}
                               </span>
                               <span className="font-semibold">
-                                {money(
-                                  variant.price ??
-                                    Number(variant.priceLabel ?? 0),
+                                {variant.price == null && !variant.priceLabel ? (
+                                  <span className="text-xs font-semibold text-[#b26a00]">
+                                    Price not set
+                                  </span>
+                                ) : (
+                                  money(
+                                    variant.price ??
+                                      Number(variant.priceLabel ?? 0),
+                                  )
                                 )}
                               </span>
                             </button>
@@ -1542,6 +1879,20 @@ function CreateDealModal({
                   ) : null}
                 </div>
                 <input
+                  aria-label="Unit price"
+                  className={input}
+                  min="0"
+                  placeholder="Unit price ₹"
+                  step="0.01"
+                  type="number"
+                  value={unitPriceInput}
+                  onChange={(event) => {
+                    setUnitPriceInput(event.target.value);
+                    setLineItemError('');
+                  }}
+                />
+                <input
+                  aria-label="Quantity"
                   className={input}
                   min="1"
                   placeholder="Quantity"
@@ -1554,7 +1905,9 @@ function CreateDealModal({
                   disabled={
                     !selectedVariant ||
                     !Number.isInteger(parsedQuantity) ||
-                    parsedQuantity < 1
+                    parsedQuantity < 1 ||
+                    !Number.isFinite(unitPrice) ||
+                    unitPrice <= 0
                   }
                   onClick={addLineItem}
                   type="button"
@@ -1564,8 +1917,13 @@ function CreateDealModal({
               </div>
               {selectedVariant ? (
                 <p className="mt-2 text-sm text-[#516f90]">
-                  Unit price: <strong>{money(unitPrice)}</strong> · Amount:{' '}
-                  <strong>{money(lineTotal)}</strong>
+                  {catalogPrice === null ? (
+                    <span className="text-[#b26a00]">
+                      No catalogue price for {selectedVariant.variant.sku} yet — enter a
+                      unit price.{' '}
+                    </span>
+                  ) : null}
+                  Amount: <strong>{money(lineTotal || 0)}</strong>
                 </p>
               ) : null}
               {lineItemError ? (
@@ -1765,6 +2123,7 @@ function DealsBoard({
   const [boardWidth, setBoardWidth] = useState({ content: 0, viewport: 0 });
   const [columnHeight, setColumnHeight] = useState(0);
   const [dropStage, setDropStage] = useState<string | null>(null);
+  const showStrip = boardWidth.content > boardWidth.viewport;
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -1780,7 +2139,30 @@ function DealsBoard({
       // Measured from the document, not the viewport, so scrolling the page
       // does not make the columns resize under the pointer.
       const documentTop = board.getBoundingClientRect().top + window.scrollY;
-      const available = window.innerHeight - documentTop - BOARD_BOTTOM_GUTTER;
+      // Everything that still has to fit under the columns is measured rather
+      // than guessed — the board's own bottom padding, the horizontal
+      // scrollbar strip and the page frame's padding and border — so the board
+      // ends exactly at the bottom of the window on any screen size. Measuring
+      // the frame's height here instead would feed its own result back in: the
+      // frame fills the viewport, so shorter columns would just grow the gap.
+      const px = (element: Element, property: string) =>
+        Number.parseFloat(getComputedStyle(element).getPropertyValue(property)) ||
+        0;
+      const strip = horizontalScrollRef.current;
+      const stripSpace = strip
+        ? strip.getBoundingClientRect().height + 4
+        : BOARD_BOTTOM_GUTTER;
+      const frame = board.closest('main');
+      const frameSpace = frame
+        ? px(frame, 'padding-bottom') + px(frame, 'border-bottom-width')
+        : 0;
+      const available =
+        window.innerHeight -
+        documentTop -
+        px(board, 'padding-bottom') -
+        stripSpace -
+        frameSpace -
+        2;
       setColumnHeight((current) => {
         const next = Math.max(MIN_COLUMN_HEIGHT, Math.round(available));
         return Math.abs(next - current) > 1 ? next : current;
@@ -1789,12 +2171,20 @@ function DealsBoard({
     updateDimensions();
     const observer = new ResizeObserver(updateDimensions);
     observer.observe(board);
+    // The toolbar above the board wraps on narrow windows, which moves the
+    // board without resizing it, so the frame is watched as well.
+    const frame = board.closest('main');
+    if (frame) observer.observe(frame);
+    if (horizontalScrollRef.current)
+      observer.observe(horizontalScrollRef.current);
     window.addEventListener("resize", updateDimensions);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", updateDimensions);
     };
-  }, [pipelineStages.length, deals.length]);
+    // showStrip is a dependency because the scrollbar strip appearing or
+    // disappearing changes how much room is left under the columns.
+  }, [pipelineStages.length, deals.length, showStrip]);
   const autoScrollColumn = (element: HTMLElement, clientY: number) => {
     const bounds = element.getBoundingClientRect();
     const edge = Math.min(96, bounds.height * 0.25);
@@ -1964,6 +2354,7 @@ function DealsBoard({
                           : null
                       }
                       amount={deal.amount}
+                      currency={deal.currency}
                       createdAt={deal.createdAt}
                       closeDate={deal.closeDate}
                       meetings={deal.meetings ?? []}
@@ -2010,7 +2401,7 @@ function DealsBoard({
           );
         })}
       </div>
-      {boardWidth.content > boardWidth.viewport ? (
+      {showStrip ? (
         <div
           ref={horizontalScrollRef}
           className="sticky bottom-0 z-40 mt-1 w-full min-w-0 max-w-full overflow-x-auto overflow-y-hidden rounded bg-white/95 shadow-[0_-2px_6px_rgba(33,51,67,0.12)] [scrollbar-gutter:stable]"
@@ -2425,31 +2816,34 @@ function DealColumnFooter({
   deals: Deal[];
   probability: number;
 }) {
-  const totalAmount = deals.reduce(
-    (sum, deal) => sum + (deal.amount == null ? 0 : Number(deal.amount)),
-    0,
-  );
-  const weightedAmount = totalAmount * (probability / 100);
-  const money = (amount: number) =>
-    amount.toLocaleString('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 2,
-    });
+  // Leads can be agreed in different currencies, so each currency is totalled
+  // on its own and the figures are shown side by side. Nothing is converted.
+  const totals = sumByCurrency(deals);
+  const totalAmount = formatTotals(totals);
+  const weightedAmount = formatTotals(scaleTotals(totals, probability / 100));
 
   return (
-    <div className="rounded-b-[22px] border-t border-[#c9c9c9] bg-[#e9e9e9] px-2 pb-2 pt-1 text-sm leading-6 text-[#202020]">
-      <div>
-        <strong>{money(totalAmount)}</strong> | Total amount
+    <div className="rounded-b-[22px] border-t border-[#c9c9c9] bg-[#e9e9e9] px-2 pb-1.5 pt-1 text-[12.5px] leading-5 text-[#202020]">
+      {/* Each line is kept to one row: a very large total is clipped with an
+          ellipsis (full value in the tooltip) instead of pushing the footer
+          onto a third line and overflowing the column. */}
+      <div
+        className="truncate whitespace-nowrap"
+        title={`${totalAmount} | Total amount`}
+      >
+        <strong>{totalAmount}</strong> | Total amount
       </div>
-      <div>
-        <strong>{money(weightedAmount)}</strong> ({probability}%) | Weighted
+      <div
+        className="truncate whitespace-nowrap"
+        title={`${weightedAmount} (${probability}%) | Weighted amount`}
+      >
+        <strong>{weightedAmount}</strong> ({probability}%) | Weighted
         amount{' '}
         <Info
-          className="inline-block h-4 w-4 align-[-3px] text-[#666]"
+          className="inline-block h-3.5 w-3.5 align-[-2px] text-[#666]"
           aria-label="Weighted amount information"
         />
-        <strong className="sr-only">{money(weightedAmount)}</strong>
+        <strong className="sr-only">{weightedAmount}</strong>
       </div>
     </div>
   );
@@ -2473,15 +2867,60 @@ function DealFieldTooltip({
   );
 }
 
-function DealEditModal({ deal, pipelines, companies, contacts, onClose, onSaved }: { deal: Deal; pipelines: Pipeline[]; companies: CompanyOption[]; contacts: MeetingOption[]; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [form, setForm] = useState({ name: deal.name, amount: deal.amount == null ? '' : String(deal.amount), companyId: deal.company?.id ?? '', contactId: deal.contact?.id ?? '', stage: deal.stage, closeDate: deal.closeDate ? deal.closeDate.slice(0, 10) : '' });
+function DealEditModal({ deal, pipelines, companies, onClose, onSaved }: { deal: Deal; pipelines: Pipeline[]; companies: CompanyOption[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [form, setForm] = useState({ name: deal.name, amount: deal.amount == null ? '' : String(deal.amount), currency: deal.currency || DEFAULT_CURRENCY, companyId: deal.company?.id ?? '', contactId: deal.contact?.id ?? '', stage: deal.stage, closeDate: deal.closeDate ? deal.closeDate.slice(0, 10) : '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [contacts, setContacts] = useState<ContactOption[]>([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  // The contact list follows the company on the lead: a contact belongs to one
+  // account, so offering the whole address book here invites a wrong pairing.
+  const companyId = form.companyId;
+  useEffect(() => {
+    if (!companyId) {
+      setContacts([]);
+      return;
+    }
+    let cancelled = false;
+    setContactsLoading(true);
+    void fetch(
+      `${API_URL}/contacts?companyId=${encodeURIComponent(companyId)}&limit=100`,
+    )
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error('Unable to load contacts');
+        return payload;
+      })
+      .then((payload: unknown) => {
+        if (cancelled) return;
+        const records = Array.isArray(payload)
+          ? payload
+          : (payload as { data?: unknown })?.data;
+        const list = Array.isArray(records) ? (records as ContactOption[]) : [];
+        setContacts(list);
+        // A contact carried over from another company cannot stay selected.
+        setForm((current) =>
+          current.contactId &&
+          !list.some((contact) => contact.id === current.contactId)
+            ? { ...current, contactId: '' }
+            : current,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setContacts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setContactsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
   const stages = pipelines.flatMap((pipeline) => pipeline.stages ?? []).filter((stage, index, list) => list.findIndex((item) => item.name === stage.name) === index);
   const update = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
-  const submit = async (event: React.FormEvent) => { event.preventDefault(); setSaving(true); setError(''); try { const response = await fetch(`${API_URL}/deals/${deal.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: form.name.trim(), amount: form.amount === '' ? null : Number(form.amount), companyId: form.companyId || null, contactId: form.contactId || null, stage: form.stage, closeDate: form.closeDate || null }) }); if (!response.ok) throw new Error(await response.text() || 'Unable to update lead'); await onSaved(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to update lead'); } finally { setSaving(false); } };
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); setSaving(true); setError(''); try { const response = await fetch(`${API_URL}/deals/${deal.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: form.name.trim(), amount: form.amount === '' ? null : Number(form.amount), currency: form.currency, companyId: form.companyId || null, contactId: form.contactId || null, stage: form.stage, closeDate: form.closeDate || null }) }); if (!response.ok) throw new Error(await response.text() || 'Unable to update lead'); await onSaved(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to update lead'); } finally { setSaving(false); } };
   const input = 'mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm';
-  return <div className="fixed inset-0 z-[100] grid place-items-center bg-black/30 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Edit lead</h2><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold sm:col-span-2">Lead name<input className={input} required value={form.name} onChange={(event) => update('name', event.target.value)} /></label><label className="text-sm font-semibold">Amount<input className={input} type="number" min="0" value={form.amount} onChange={(event) => update('amount', event.target.value)} /></label><label className="text-sm font-semibold">Close date<input className={input} type="date" value={form.closeDate} onChange={(event) => update('closeDate', event.target.value)} /></label><label className="text-sm font-semibold">Company<select className={input} value={form.companyId} onChange={(event) => update('companyId', event.target.value)}><option value="">No company</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label><label className="text-sm font-semibold">Contact<select className={input} value={form.contactId} onChange={(event) => update('contactId', event.target.value)}><option value="">No contact</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName ?? ''}</option>)}</select></label><label className="text-sm font-semibold sm:col-span-2">Stage<select className={input} value={form.stage} onChange={(event) => update('stage', event.target.value)}>{stages.length ? stages.map((stage) => <option key={stage.name} value={stage.name}>{stage.name}</option>) : <option value={form.stage}>{form.stage}</option>}</select></label></div>{error ? <p className="mt-4 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p> : null}<div className="mt-6 flex justify-end gap-2"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-5 py-2 font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? 'Saving...' : 'Save changes'}</button></div></form></div>;
+  return <div className="fixed inset-0 z-[100] grid place-items-center bg-black/30 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Edit lead</h2><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold sm:col-span-2">Lead name<input className={input} required value={form.name} onChange={(event) => update('name', event.target.value)} /></label><label className="text-sm font-semibold">Currency<select className={input} value={form.currency} onChange={(event) => update('currency', event.target.value)}>{MAJOR_CURRENCIES.map((entry) => <option key={entry.code} value={entry.code}>{currencyOptionLabel(entry)}</option>)}</select></label><label className="text-sm font-semibold">Amount<input className={input} type="number" min="0" value={form.amount} onChange={(event) => update('amount', event.target.value)} /></label><label className="text-sm font-semibold">Close date<input className={input} type="date" value={form.closeDate} onChange={(event) => update('closeDate', event.target.value)} /></label><label className="text-sm font-semibold">Company<select className={input} value={form.companyId} onChange={(event) => update('companyId', event.target.value)}><option value="">No company</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label><label className="text-sm font-semibold">Contact<select className={input} value={form.contactId} disabled={!form.companyId || contactsLoading} onChange={(event) => update('contactId', event.target.value)}><option value="">{!form.companyId ? 'Select a company first' : contactsLoading ? 'Loading contacts...' : contacts.length ? 'No contact' : 'No contacts for this company'}</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{`${contact.firstName} ${contact.lastName ?? ''}`.trim()}{contact.email ? ` - ${contact.email}` : ''}</option>)}</select></label><label className="text-sm font-semibold sm:col-span-2">Stage<select className={input} value={form.stage} onChange={(event) => update('stage', event.target.value)}>{stages.length ? stages.map((stage) => <option key={stage.name} value={stage.name}>{stage.name}</option>) : <option value={form.stage}>{form.stage}</option>}</select></label></div>{error ? <p className="mt-4 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p> : null}<div className="mt-6 flex justify-end gap-2"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-5 py-2 font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? 'Saving...' : 'Save changes'}</button></div></form></div>;
 }
 
 function DealCard({
@@ -2490,6 +2929,7 @@ function DealCard({
   name,
   contactName,
   amount,
+  currency,
   createdAt,
   closeDate,
   meetings,
@@ -2507,6 +2947,7 @@ function DealCard({
   name: string;
   contactName?: string | null;
   amount?: number | null;
+  currency?: string | null;
   createdAt?: string | null;
   closeDate?: string | null;
   meetings: NonNullable<Deal['meetings']>;
@@ -2688,11 +3129,11 @@ function DealCard({
         </p>
       </DealFieldTooltip>
       <DealFieldTooltip
-        label={`Amount: ${amount == null ? 'Not set' : `₹${amount.toLocaleString('en-IN')}`} `}
+        label={`Amount: ${amount == null ? 'Not set' : formatMoney(amount, currency)} `}
       >
         <p className="mt-2 flex items-center gap-2">
-          <IndianRupee className="h-4 w-4" aria-hidden="true" />
-          {amount == null ? '—' : amount.toLocaleString('en-IN')}
+          <Coins className="h-4 w-4" aria-hidden="true" />
+          {amount == null ? '—' : formatMoney(amount, currency, { decimals: 0 })}
         </p>
       </DealFieldTooltip>
       <DealFieldTooltip label={`Lead owner: ${ownerName}`}>
@@ -3179,36 +3620,128 @@ function LogContactActivityModal({
   );
 }
 
-const filterOperators = [
-  'is any of',
-  'is equal to',
-  'is before',
-  'is after',
-  'is between',
-  'is more than',
-  'is less than',
-  'is known',
-  'is unknown',
-];
-
-function PropertyFilter({ property }: { property: string }) {
+function PropertyFilter({
+  property,
+  filter,
+  ownerOptions,
+  onChange,
+  onClear,
+  onClose,
+}: {
+  property: string;
+  filter: DealFilter;
+  ownerOptions: string[];
+  onChange: (filter: DealFilter) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const isDate = property in DATE_FILTER_FIELDS;
+  const needsNoValue =
+    filter.operator === 'is known' || filter.operator === 'is unknown';
+  const toggleOwner = (name: string) =>
+    onChange({
+      ...filter,
+      values: filter.values.includes(name)
+        ? filter.values.filter((value) => value !== name)
+        : [...filter.values, name],
+    });
   return (
-    <div className="absolute left-0 top-8 z-30 w-[390px] rounded-2xl border border-[#d0d0d0] bg-white p-5 shadow-xl">
+    // z-[60] clears the board's sticky stage headers (z-30) and the sticky
+    // horizontal scrollbar strip (z-40) underneath the filter bar.
+    <div className="absolute left-0 top-8 z-[60] w-[390px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#d0d0d0] bg-white p-5 shadow-xl">
       <div className="absolute -top-2 left-12 h-4 w-4 rotate-45 border-l border-t border-[#d0d0d0] bg-white" />
       <select
         className="relative mb-3 h-10 border-0 bg-transparent px-0 text-base font-medium outline-none"
         aria-label={`${property} operator`}
+        value={filter.operator}
+        onChange={(event) =>
+          // A new operator starts from a clean value: a date range makes no
+          // sense carried over to "is unknown", and vice versa.
+          onChange({
+            ...emptyFilter(property),
+            operator: event.target.value,
+            values:
+              event.target.value === 'is any of' ||
+              event.target.value === 'is none of'
+                ? filter.values
+                : [],
+          })
+        }
       >
-        {filterOperators.map((operator) => (
+        {filterOperatorsFor(property).map((operator) => (
           <option key={operator}>{operator}</option>
         ))}
       </select>
-      <select
-        className="relative h-10 w-full rounded-lg border border-[#333] bg-white px-3 outline-none"
-        aria-label={`${property} value`}
-      >
-        <option value="">Select value</option>
-      </select>
+      {needsNoValue ? (
+        <p className="text-sm font-normal text-[#516f90]">
+          No value needed for this condition.
+        </p>
+      ) : isDate ? (
+        <div className="flex items-center gap-2">
+          <input
+            className="relative h-10 w-full rounded-lg border border-[#333] bg-white px-3 text-sm outline-none"
+            aria-label={
+              filter.operator === 'is between'
+                ? `${property} start date`
+                : `${property} value`
+            }
+            type="date"
+            value={filter.from}
+            onChange={(event) =>
+              onChange({ ...filter, from: event.target.value })
+            }
+          />
+          {filter.operator === 'is between' ? (
+            <input
+              className="relative h-10 w-full rounded-lg border border-[#333] bg-white px-3 text-sm outline-none"
+              aria-label={`${property} end date`}
+              type="date"
+              value={filter.to}
+              onChange={(event) =>
+                onChange({ ...filter, to: event.target.value })
+              }
+            />
+          ) : null}
+        </div>
+      ) : (
+        <div className="max-h-56 overflow-y-auto rounded-lg border border-[#333] bg-white px-3 py-2">
+          {ownerOptions.length ? (
+            ownerOptions.map((name) => (
+              <label
+                className="flex cursor-pointer items-center gap-2 py-1.5 text-sm font-normal"
+                key={name}
+              >
+                <input
+                  checked={filter.values.includes(name)}
+                  onChange={() => toggleOwner(name)}
+                  type="checkbox"
+                />
+                {name}
+              </label>
+            ))
+          ) : (
+            <p className="py-1.5 text-sm font-normal text-[#516f90]">
+              No lead owners to filter by.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="mt-4 flex items-center justify-between text-sm font-semibold">
+        <button
+          className="text-[#006b70] underline"
+          onClick={onClear}
+          type="button"
+        >
+          Clear
+        </button>
+        <button
+          className="rounded-full bg-[#005b5d] px-5 py-2 text-white"
+          onClick={onClose}
+          type="button"
+        >
+          Done
+        </button>
+      </div>
     </div>
   );
 }
@@ -3239,7 +3772,7 @@ function DealsTableEmpty({ deals }: { deals: Deal[] }) {
                 </td>
                 <td className="px-4 py-3">{deal.stage}</td>
                 <td className="px-4 py-3">
-                  {deal.amount == null ? '—' : `$${deal.amount}`}
+                  {deal.amount == null ? '—' : formatMoney(deal.amount, deal.currency)}
                 </td>
                 <td className="px-4 py-3">
                   {deal.closeDate

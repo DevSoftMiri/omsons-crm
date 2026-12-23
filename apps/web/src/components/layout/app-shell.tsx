@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ClipboardList,
   ChevronDown,
+  FileText,
   Clock,
   Home,
   Menu,
@@ -76,6 +77,7 @@ const navigationItems = [
   ["Leads", CheckSquare, "/deals"],
   ["Tasks", ClipboardList, "/tasks"],
   ["Products", Store, "/products"],
+  ["Quotations", FileText, "/sales-documents"],
   ["Meetings", CalendarDays, "/meetings"],
   ["Segments", CalendarDays, "/segments"],
   ["Events", CalendarDays, "#"],
@@ -134,6 +136,23 @@ export function AppShell({
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+
+  useEffect(() => {
+    // The session check finished and nobody is signed in: go to the login
+    // route instead of sitting on an empty protected page.
+    if (loading || user || pathname === "/") return;
+    router.replace("/");
+  }, [loading, user, pathname, router]);
+
+  useEffect(() => {
+    // Safety net: never let the session check hang forever. If the API has not
+    // answered in time, send the browser to the login screen.
+    if (!loading) return;
+    const timer = window.setTimeout(() => {
+      if (window.location.pathname !== "/") window.location.replace("/");
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   useEffect(() => {
     // Prevent browser/Next scroll restoration from leaving a newly loaded page
@@ -294,13 +313,12 @@ export function AppShell({
     }
   };
 
-  if (loading)
+  if (loading || !user)
     return (
       <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">
-        Checking session…
+        {loading ? "Checking session…" : "Redirecting to sign in…"}
       </div>
     );
-  if (!user) return null;
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-[#213343]">
       {mobileNavOpen ? (

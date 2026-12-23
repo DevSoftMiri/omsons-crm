@@ -23,9 +23,11 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "seed": "node prisma/seed.js",
-    "seed:products": "node prisma/seed-products.js",
+    "catalogue:import": "node prisma/import-catalogue.js",
     "contacts:delete-all": "node prisma/delete-all-contacts.js",
-    "test:attachments": "tsx --test test/attachment-storage.test.ts"
+    "test:attachments": "tsx --test test/attachment-storage.test.ts",
+    "test:sales-documents": "tsx --test test/sales-documents.test.ts",
+    "test:catalogue": "tsx --tsconfig tsconfig.json --test test/catalogue-import.test.ts"
   },
   "dependencies": {
     "@nestjs/bullmq": "^10.2.3",

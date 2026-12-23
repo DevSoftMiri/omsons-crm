@@ -4,6 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+
+/** The currencies a lead amount may be agreed in. Amounts are never converted. */
+const MAJOR_CURRENCIES = [
+  'INR', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'AUD', 'CAD', 'SGD', 'CHF', 'JPY', 'CNY',
+] as const as readonly string[];
 import { CompanyActivityService } from '../company-activity/company-activity.service';
 import {
   AccessUser,
@@ -150,6 +155,7 @@ export class DealsService {
         pipeline: true,
         stage: true,
         amount: true,
+        currency: true,
         closeDate: true,
         dealType: true,
         priority: true,
@@ -275,6 +281,7 @@ export class DealsService {
         pipeline: true,
         stage: true,
         amount: true,
+        currency: true,
         closeDate: true,
         expectedCloseDate: true,
         ownerId: true,
@@ -301,7 +308,7 @@ export class DealsService {
       include: { owner: true, contact: true, company: true },
     });
     if (result.companyId) {
-      const fields = ['name', 'pipeline', 'stage', 'amount', 'closeDate', 'expectedCloseDate', 'ownerId', 'priority', 'companyId'] as const;
+      const fields = ['name', 'pipeline', 'stage', 'amount', 'currency', 'closeDate', 'expectedCloseDate', 'ownerId', 'priority', 'companyId'] as const;
       const changedFields = fields.filter((field) => String(existing[field] ?? '') !== String(result[field] ?? '')).map((field) => ({ field, label: field, previous: existing[field], next: result[field] }));
       if (changedFields.length) await this.companyActivity.record(this.prisma, { companyId: result.companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: 'DEAL', action: 'updated', sourceType: 'DEAL', sourceId: result.id, sourceLabel: result.name, beforeValues: Object.fromEntries(changedFields.map((item) => [item.field, item.previous])), afterValues: Object.fromEntries(changedFields.map((item) => [item.field, item.next])), changedFields, dedupeKey: `deal:${result.id}:updated:${result.updatedAt.toISOString()}` });
     }
@@ -348,6 +355,14 @@ export class DealsService {
       'productCategory',
     ])
       if (body[key] !== undefined) data[key] = body[key];
+    if (body.currency !== undefined) {
+      const code = String(body.currency ?? '').trim().toUpperCase();
+      if (code && !MAJOR_CURRENCIES.includes(code))
+        throw new BadRequestException(
+          `Currency must be one of: ${MAJOR_CURRENCIES.join(', ')}`,
+        );
+      data.currency = code || 'INR';
+    }
     if (body.probability !== undefined)
       data.probability =
         body.probability === null || body.probability === ''
