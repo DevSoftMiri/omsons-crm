@@ -1,6 +1,7 @@
 "use client";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { ProductImage, variantImage } from "@/components/ui/product-image";
 import {
   ChevronDown,
   ChevronRight,
@@ -8,7 +9,6 @@ import {
   Download,
   Filter,
   Grid2X2,
-  PackagePlus,
   Plus,
   Search,
   SlidersHorizontal,
@@ -678,6 +678,7 @@ function EditProductModal({
 }) {
   const [name, setName] = useState(product.name);
   const [category, setCategory] = useState(product.category ?? "");
+  const [image, setImage] = useState(product.images?.[0] ?? "");
   const [variants, setVariants] = useState<Variant[]>(product.variants ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -688,10 +689,13 @@ function EditProductModal({
     setSaving(true);
     setError("");
     try {
+      // `images` is the whole gallery, so the rest of it is kept and only the
+      // first picture - the one every screen shows - is replaced.
+      const images = [image.trim(), ...(product.images ?? []).slice(1)].filter(Boolean);
       const response = await fetch(`${API_URL}/products/${product.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ name: name.trim(), category: category.trim() || null }),
+        body: JSON.stringify({ name: name.trim(), category: category.trim() || null, images }),
       });
       if (!response.ok) throw new Error("Unable to update product");
       onSaved(await response.json());
@@ -714,6 +718,22 @@ function EditProductModal({
           Category
           <input className="rounded-md border px-3 py-2" value={category} onChange={(event) => setCategory(event.target.value)} />
         </label>
+        <div className="mt-3 flex items-start gap-3">
+          <ProductImage className="h-20 w-20 bg-white" src={image.trim() || null} alt={name} />
+          <label className="grid flex-1 gap-1 text-sm font-semibold">
+            Product picture
+            <input
+              className="rounded-md border px-3 py-2 font-normal"
+              onChange={(event) => setImage(event.target.value)}
+              placeholder="/catalogue/1206.100.jpg"
+              value={image}
+            />
+            <span className="text-xs font-normal text-[#718096]">
+              A catalogue picture served by the CRM, or a full https:// link. Leave blank to show the
+              placeholder.
+            </span>
+          </label>
+        </div>
         <h3 className="mt-5 font-bold">Catalogue numbers</h3>
         <p className="text-xs text-[#718096]">Each price saves on its own as you leave the box.</p>
         <div className="mt-2 max-h-56 overflow-auto rounded border">
@@ -765,6 +785,7 @@ function AddProductModal({
     name: "",
     sku: "",
     category: categories[0] ?? "",
+    image: "",
     variantSku: "",
     pack: "",
     price: "",
@@ -783,6 +804,10 @@ function AddProductModal({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "");
     const variantSku = form.variantSku.trim() || `${form.sku}-001`;
+    // No picture means no picture: the placeholder icon is honest, where the
+    // company logo standing in for one is not - it would then be what the
+    // quotation product picker shows for this product.
+    const images = form.image.trim() ? [form.image.trim()] : [];
     onCreate({
       id: form.sku.trim(),
       sku: form.sku.trim(),
@@ -790,7 +815,7 @@ function AddProductModal({
       name: form.name.trim(),
       category: form.category,
       categories: form.category ? [form.category] : [],
-      images: ["/Omsons Logo.png"],
+      images,
       variants: [
         {
           id: variantSku,
@@ -806,7 +831,7 @@ function AddProductModal({
           price: form.price ? Number(form.price) : undefined,
           priceLabel: form.price || undefined,
           inStock: form.inStock === "true",
-          images: ["/Omsons Logo.png"],
+          images: [],
         },
       ],
     });
@@ -846,13 +871,12 @@ function AddProductModal({
           </button>
         </div>
         <div className="grid gap-4 p-5 sm:grid-cols-[100px_1fr]">
-          <div className="grid h-24 w-24 place-items-center rounded-lg border border-[#dbe4ed] bg-[#f7f9fb] p-3">
-            <img
-              className="max-h-full max-w-full object-contain"
-              src="/Omsons Logo.png"
-              alt="Omsons logo"
-            />
-          </div>
+          <ProductImage
+            className="h-24 w-24 border-[#dbe4ed] p-2"
+            fallbackClassName="h-7 w-7 text-[#c3d0dd]"
+            src={form.image.trim() || null}
+            alt={form.name}
+          />
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-semibold sm:col-span-2">
               Product name
@@ -887,6 +911,15 @@ function AddProductModal({
                 ))}
                 <option value="Other">Other</option>
               </select>
+            </label>
+            <label className="grid gap-1 text-sm font-semibold">
+              Product picture
+              <input
+                className={fieldClass}
+                value={form.image}
+                onChange={(event) => update("image", event.target.value)}
+                placeholder="/catalogue/1206.100.jpg"
+              />
             </label>
           </div>
         </div>
@@ -1805,17 +1838,11 @@ function ProductRow({
         </td>
         <td className="px-3 py-4">
           <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center overflow-hidden rounded-md bg-[#f2f5f8]">
-              {product.images?.[0] ? (
-                <img
-                  className="h-full w-full object-contain"
-                  src={product.images[0]}
-                  alt=""
-                />
-              ) : (
-                <PackagePlus className="h-5 w-5 text-[#9fb3c8]" />
-              )}
-            </div>
+            <ProductImage
+              className="h-10 w-10"
+              src={variantImage(product.variants?.[0], product)}
+              alt={product.name}
+            />
             <span className="font-semibold text-[#007a8a]">{product.name}</span>
           </div>
         </td>
@@ -1864,11 +1891,19 @@ function ProductRow({
         <tr>
           <td className="bg-[#fbfcfd]" colSpan={8}>
             <div className="m-3 rounded-lg border border-[#dbe4ed] p-3">
-              <ul className="mb-3 list-disc pl-5 text-xs text-[#516f90]">
-                {(product.features ?? []).map((feature) => (
-                  <li key={feature}>{feature}</li>
-                ))}
-              </ul>
+              <div className="mb-3 flex items-start gap-4">
+                <ProductImage
+                  className="h-32 w-32 bg-white sm:h-40 sm:w-40"
+                  fallbackClassName="h-8 w-8 text-[#c3d0dd]"
+                  src={product.images?.[0] ?? null}
+                  alt={product.name}
+                />
+                <ul className="list-disc pl-5 text-xs text-[#516f90]">
+                  {(product.features ?? []).map((feature) => (
+                    <li key={feature}>{feature}</li>
+                  ))}
+                </ul>
+              </div>
               <div className="overflow-x-auto rounded-lg border border-[#dbe4ed]">
                 <table className="w-full min-w-[700px] text-xs">
                   <thead className="bg-[#eaf0f5] text-left">

@@ -13,7 +13,7 @@
  * product table scrolls sideways and would otherwise clip it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PackageSearch } from "lucide-react";
+import { ProductImage } from "@/components/ui/product-image";
 
 export type PickerOption = {
   sku: string;
@@ -171,14 +171,7 @@ export function ProductPicker({
                     onMouseEnter={() => setHighlight(index)}
                     onClick={() => choose(option)}
                   >
-                    <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-md border border-[#e7edf3] bg-[#f7f9fb]">
-                      {option.image ? (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img className="h-full w-full object-contain" src={option.image} alt="" />
-                      ) : (
-                        <PackageSearch className="h-5 w-5 text-[#9fb3c8]" />
-                      )}
-                    </span>
+                    <ProductImage className="h-11 w-11" src={option.image} alt={option.productName} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
                         <b className="text-sm text-[#213343]">{option.sku}</b>

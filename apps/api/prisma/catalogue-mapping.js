@@ -14,7 +14,11 @@
  * `tableColumns` field names the columns of the printed catalogue table but the
  * rows themselves are not in the export. So every variant imports with an empty
  * spec set and a null price, and the price is filled in from inside the CRM.
+ *
+ * It does carry image paths, pointing at the public website. Those are resolved
+ * against the copies the CRM serves itself - see catalogue-images.js.
  */
+const { imagesFor } = require("./catalogue-images");
 
 /** Strips the surrounding whitespace off a value that may be absent. */
 const text = (value) => {
@@ -143,8 +147,11 @@ const withoutDuplicates = (products) => {
  *
  * Returns `{ products, variants, dropped, skuCollisions }`. Products carry a
  * generated id so the variants can point at them without a second round trip.
+ *
+ * `available` is the set of picture file stems the web app serves; it defaults
+ * to whatever is in apps/web/public/catalogue and is injectable for tests.
  */
-function mapCatalogue(exported) {
+function mapCatalogue(exported, available = undefined) {
   const source = list(exported?.products ?? exported);
   const { kept, dropped } = withoutDuplicates(source);
 
@@ -194,9 +201,10 @@ function mapCatalogue(exported) {
       detailSections: list(product.detailSections),
       tags: list(product.technicalTags).map(text).filter(Boolean),
       descriptionHtml: descriptionHtml(product),
-      // The export's image paths point at files that are not served by the CRM,
-      // so products import without pictures.
-      images: [],
+      // The export's own image paths point at the public website, so they are
+      // resolved against the copies the CRM serves. A listing the export has no
+      // picture for imports with none, and falls back to a placeholder icon.
+      images: imagesFor(product, available),
       isArchived: product.isActive === false,
     });
 

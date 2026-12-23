@@ -24,6 +24,7 @@
     "prisma:migrate": "prisma migrate dev",
     "seed": "node prisma/seed.js",
     "catalogue:import": "node prisma/import-catalogue.js",
+    "catalogue:images": "node prisma/backfill-product-images.js",
     "contacts:delete-all": "node prisma/delete-all-contacts.js",
     "test:attachments": "tsx --test test/attachment-storage.test.ts",
     "test:sales-documents": "tsx --test test/sales-documents.test.ts",

@@ -19,6 +19,7 @@ const {
   descriptionHtml,
   withoutDuplicates,
 } = require("../prisma/catalogue-mapping");
+const { imagesFor, availableImages } = require("../prisma/catalogue-images");
 
 const sourcePath = path.resolve(__dirname, "../../../omsons-all-743-products.json");
 const exported = JSON.parse(fs.readFileSync(sourcePath, "utf8"));
@@ -55,10 +56,48 @@ test("no variant arrives with a price", () => {
   assert.deepEqual(priced, []);
 });
 
-test("no variant arrives in stock or with an image", () => {
+test("no variant arrives in stock or with an image of its own", () => {
   assert.ok(mapped.variants.every((variant: { inStock: boolean }) => variant.inStock === false));
+  // The export has no per-catalogue-number photographs; a catalogue number is
+  // shown with its product's picture.
   assert.ok(mapped.variants.every((variant: { images: unknown[] }) => variant.images.length === 0));
-  assert.ok(mapped.products.every((product: { images: unknown[] }) => product.images.length === 0));
+});
+
+test("products take the pictures the CRM serves, and no broken links", () => {
+  // Resolved against what is actually in apps/web/public/catalogue, so a listing
+  // either gets a file that exists or gets nothing.
+  const served = availableImages();
+  const withImages = mapped.products.filter(
+    (product: { images: string[] }) => product.images.length > 0,
+  );
+  assert.ok(withImages.length > 500, `only ${withImages.length} products resolved to a picture`);
+  for (const product of withImages as Array<{ images: string[] }>) {
+    for (const image of product.images) {
+      assert.match(image, /^\/catalogue\/[^/]+\.jpg$/);
+      assert.ok(
+        served.has(path.basename(image, ".jpg")),
+        `${image} is not in apps/web/public/catalogue`,
+      );
+    }
+  }
+});
+
+test("an export image path resolves to the file the CRM serves", () => {
+  const available = new Set(["1206.100"]);
+  assert.deepEqual(
+    imagesFor(
+      { imageUrl: "/assets/export%20catalogue%20images/1206.100.jpg", catalogueSeries: "1206.100" },
+      available,
+    ),
+    ["/catalogue/1206.100.jpg"],
+  );
+  // A listing with no image of its own falls back to its catalogue series.
+  assert.deepEqual(
+    imagesFor({ catalogueNumbers: ["1206.100.01"] }, available),
+    ["/catalogue/1206.100.jpg"],
+  );
+  // And a listing whose picture is not served gets nothing, never a broken link.
+  assert.deepEqual(imagesFor({ imageUrl: "/assets/nope.jpg", catalogueSeries: "9999.999" }, available), []);
 });
 
 test("product SKUs and slugs are unique", () => {

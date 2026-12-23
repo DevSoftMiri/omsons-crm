@@ -40,6 +40,7 @@ import {
 } from "./document-math";
 import { listCompanyContacts, type CatalogueProduct, type CompanyContact } from "./api";
 import { ProductPicker, type PickerOption } from "./product-picker";
+import { variantImage } from "@/components/ui/product-image";
 
 /** The codes offered for a new document: every major currency but the legacy "EURO". */
 const CURRENCY_OPTIONS = CURRENCIES.filter((code) => code !== "EURO");
@@ -435,7 +436,7 @@ export function DocumentForm({
           // A catalogue number nobody has priced yet has no price, which is not
           // the same thing as a price of zero.
           price: variant.price == null || variant.price === "" ? null : Number(variant.price),
-          image: variant.images?.[0] ?? product.images?.[0] ?? null,
+          image: variantImage(variant, product),
           inStock: variant.inStock !== false,
         }));
       }),
