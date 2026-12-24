@@ -58,9 +58,15 @@ const STYLES = `
 .omsons-doc .round table td,.omsons-doc .round table th{border:0;border-bottom:1px solid #c9c9c9;border-right:1px solid #c9c9c9}
 .omsons-doc .round tr:last-child td{border-bottom:0}
 .omsons-doc .round td:last-child,.omsons-doc .round th:last-child{border-right:0}
-.omsons-doc .cols3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
-.omsons-doc .cols2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.omsons-doc .lbl{width:42%}
+.omsons-doc .cols3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;align-items:stretch}
+.omsons-doc .cols2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:stretch}
+/* Side-by-side field boxes must read as one grid: every box fills the row's
+   height and every line is the same height, so labels line up across columns
+   even when one of them wraps to two lines. */
+.omsons-doc .cols3 .round,.omsons-doc .cols2 .round{display:flex}
+.omsons-doc .cols3 .round table,.omsons-doc .cols2 .round table{height:100%}
+.omsons-doc .cols3 .round td,.omsons-doc .cols2 .round td{height:30px;font-size:10.5px;padding:3px 6px;line-height:1.25}
+.omsons-doc .lbl{width:44%}
 .omsons-doc .val{min-height:16px}
 .omsons-doc .grey th{background:#ededed;font-weight:700;text-align:center}
 .omsons-doc .items th{background:#ededed;font-weight:700;font-size:10.5px;text-align:center;padding:6px 3px}
@@ -112,8 +118,12 @@ const Letterhead = () => (
   </div>
 );
 
-/** One rounded label/value table, as the template's three header boxes are built. */
-const FieldBox = ({ rows }: { rows: Array<[string, string]> }) => (
+/**
+ * One rounded label/value table, as the template's three header boxes are built.
+ * `padTo` adds blank lines so boxes standing side by side end on the same line
+ * instead of one of them leaving a tall gap at its foot.
+ */
+const FieldBox = ({ rows, padTo }: { rows: Array<[string, string]>; padTo?: number }) => (
   <div className="round">
     <table>
       <tbody>
@@ -121,6 +131,12 @@ const FieldBox = ({ rows }: { rows: Array<[string, string]> }) => (
           <tr key={label}>
             <td className="lbl">{label}</td>
             <td className="val">{value}</td>
+          </tr>
+        ))}
+        {Array.from({ length: Math.max(0, (padTo ?? 0) - rows.length) }, (_, index) => (
+          <tr key={`pad-${index}`}>
+            <td className="lbl">&nbsp;</td>
+            <td className="val" />
           </tr>
         ))}
       </tbody>
@@ -229,6 +245,7 @@ export function DocumentTemplate({
         <h3>SHIPMENT AND COMMERCIAL TERMS</h3>
         <div className="cols3">
           <FieldBox
+            padTo={4}
             rows={[
               ["Incoterms® 2020", rev.incoterm ?? ""],
               ["Mode of Shipment", rev.modeOfShipment ?? ""],
@@ -237,6 +254,7 @@ export function DocumentTemplate({
             ]}
           />
           <FieldBox
+            padTo={4}
             rows={[
               ["Named Place", rev.namedPlace ?? ""],
               ["Port of Loading", rev.portOfLoading ?? ""],
@@ -244,6 +262,7 @@ export function DocumentTemplate({
             ]}
           />
           <FieldBox
+            padTo={4}
             rows={[
               ["Currency", `${sign} ${currency}${currencyName ? ` - ${currencyName}` : ""}`],
               ["Port of Discharge", rev.portOfDischarge ?? ""],

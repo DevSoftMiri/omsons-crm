@@ -33,11 +33,14 @@ export class AuthController {
     return user;
   }
 
+  // Public on purpose. Logging out must work even when the access token is
+  // already expired or invalid, otherwise the stale cookies can never be
+  // cleared and the browser is locked out of the login page.
   @Post("logout")
+  @Public()
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.authService.logout(request.cookies?.omsons_refresh_token);
-    response.clearCookie("omsons_access_token", { path: "/" });
-    response.clearCookie("omsons_refresh_token", { path: "/" });
+    this.authService.clearCookies(response);
     return { ok: true };
   }
 }

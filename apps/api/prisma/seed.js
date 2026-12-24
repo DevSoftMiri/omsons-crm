@@ -27,7 +27,7 @@ async function main() {
     ["salesexport@omsonsnsi.com", "KOMAL THAKUR"],
     ["assist@omsonsnsi.com", "PARIKSHIT MODGIL"],
     ["salesexport3@omsonsnsi.com", "HIMANI BANSAL"],
-    ["devsoftmiri@gmail.com", "Hardik"]
+    ["devsoftmiri@gmail.com", "Rahul"]
   ];
   const staffRole = await roleFor("Staff");
   for (const [rawEmail, name] of addedStaff) {

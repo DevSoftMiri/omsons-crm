@@ -75,6 +75,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
     };
     window.addEventListener("omsons-authenticated", handleAuthenticated);
+    // Dead session: ask the API to drop its httpOnly cookies before going back
+    // to the login route. Without this the cookies survive (scripts cannot
+    // touch them), the web middleware still reads them as a session, and the
+    // browser ping-pongs between "/" and the protected page forever. The
+    // "signedout" flag keeps the login page reachable even if the API is down.
+    let redirecting = false;
+    const redirectToLogin = async () => {
+      if (redirecting) return;
+      redirecting = true;
+      try {
+        await Promise.race([
+          originalFetch(`${API_URL}/auth/logout`, {
+            method: "POST",
+            credentials: "include",
+          }),
+          new Promise((resolve) => window.setTimeout(resolve, 2000)),
+        ]);
+      } catch {
+        /* The redirect below still has to happen if the API is unreachable. */
+      }
+      window.location.replace("/?signedout=1");
+    };
+
     let refreshing: Promise<Response> | null = null;
     const refreshSession = () => {
       if (!refreshing) {
@@ -155,7 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return response;
       const refreshed = await refreshSession().catch(() => null);
       if (!refreshed?.ok) {
-        if (window.location.pathname !== "/") window.location.replace("/");
+        if (window.location.pathname !== "/") void redirectToLogin();
         return response;
       }
       try {
@@ -195,7 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         /* Ignore unavailable session storage. */
       }
-      if (window.location.pathname !== "/") window.location.replace("/");
+      if (window.location.pathname !== "/") void redirectToLogin();
     };
 
     const loadSession = async () => {
@@ -257,7 +280,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     window.sessionStorage.removeItem(SESSION_USER_KEY);
-    window.location.assign("/");
+    // "signedout" guarantees the login page even if clearing the cookies failed.
+    window.location.assign("/?signedout=1");
   };
   return (
     <AuthContext.Provider value={{ user, loading, logout }}>

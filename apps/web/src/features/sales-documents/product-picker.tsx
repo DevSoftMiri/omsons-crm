@@ -37,6 +37,7 @@ export function ProductPicker({
   value,
   options,
   disabled = false,
+  picked = false,
   inputClassName,
   onChange,
   onPick,
@@ -44,6 +45,12 @@ export function ProductPicker({
   value: string;
   options: PickerOption[];
   disabled?: boolean;
+  /**
+   * The row already holds a catalogue entry. The suggestion panel then stays
+   * shut — there is nothing left to choose — and comes back by itself as soon
+   * as the catalogue number is cleared or edited, which unlinks the row.
+   */
+  picked?: boolean;
   inputClassName?: string;
   onChange: (value: string) => void;
   onPick: (option: PickerOption) => void;
@@ -85,6 +92,11 @@ export function ProductPicker({
     setAnchor({ top: rect.bottom + 4, left: Math.max(12, left), width });
   }, []);
 
+  // Picking an entry (or typing one in full) settles the row: shut the panel.
+  useEffect(() => {
+    if (picked) setOpen(false);
+  }, [picked]);
+
   useEffect(() => {
     if (!open) return;
     place();
@@ -120,7 +132,7 @@ export function ProductPicker({
       setOpen(false);
       return;
     }
-    if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    if (!open && !picked && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       setOpen(true);
       return;
     }
@@ -146,15 +158,18 @@ export function ProductPicker({
         disabled={disabled}
         autoComplete="off"
         placeholder="Cat. no."
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          if (!picked) setOpen(true);
+        }}
         onChange={(event) => {
           onChange(event.target.value);
+          // Editing the text unlinks the row, so the suggestions belong again.
           setOpen(true);
         }}
         onKeyDown={onKeyDown}
       />
 
-      {open && !disabled && anchor ? (
+      {open && !disabled && !picked && anchor ? (
         <div
           className="fixed z-[200] max-h-[340px] overflow-y-auto overscroll-contain rounded-lg border border-[#cbd6e2] bg-white shadow-[0_12px_32px_rgba(33,51,67,0.18)]"
           style={{ top: anchor.top, left: anchor.left, width: anchor.width }}

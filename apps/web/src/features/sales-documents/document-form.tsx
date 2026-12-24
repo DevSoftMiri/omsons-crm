@@ -240,6 +240,12 @@ export const formToBody = (form: FormState, docType: DocType, companyId?: string
 const inputClass =
   "w-full rounded-md border border-[#cbd6e2] px-2.5 py-2 text-sm font-normal text-[#213343] focus:border-[#007a8a] focus:outline-none disabled:bg-[#f7f9fb] disabled:text-[#516f90]";
 
+/**
+ * A money cell is typed, never nudged: the browser's up/down spinner eats the
+ * narrow column and a stray scroll over it would silently change a price.
+ */
+const priceInputClass = `${inputClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:m-0 [&::-webkit-outer-spin-button]:m-0`;
+
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section className="rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-sm">
@@ -641,6 +647,7 @@ export function DocumentForm({
                         value={line.catalogueNo}
                         options={variants}
                         disabled={readOnly}
+                        picked={fromCatalogue}
                         inputClassName={inputClass}
                         onChange={(value) => setCatalogueNo(index, value)}
                         onPick={(option) => pickProduct(index, option)}
@@ -662,7 +669,7 @@ export function DocumentForm({
                       <input className={inputClass} type="number" min={0} value={line.qty} disabled={readOnly} onChange={(event) => setLine(index, { qty: Number(event.target.value) })} />
                     </td>
                     <td className="border border-[#dbe4ed] p-1">
-                      <input className={inputClass} type="number" min={0} step="0.01" value={line.unitPrice} disabled={readOnly} onChange={(event) => setLine(index, { unitPrice: Number(event.target.value) })} />
+                      <input className={priceInputClass} type="number" min={0} step="0.01" value={line.unitPrice} disabled={readOnly} onWheel={(event) => event.currentTarget.blur()} onChange={(event) => setLine(index, { unitPrice: Number(event.target.value) })} />
                     </td>
                     <td className="border border-[#dbe4ed] p-1">
                       <input className={inputClass} type="number" min={0} max={100} value={line.discountPct} disabled={readOnly} onChange={(event) => setLine(index, { discountPct: Number(event.target.value) })} />

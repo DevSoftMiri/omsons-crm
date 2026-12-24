@@ -79,7 +79,6 @@ const navigationItems = [
   ["Products", Store, "/products"],
   ["Quotations", FileText, "/sales-documents"],
   ["Meetings", CalendarDays, "/meetings"],
-  ["Segments", CalendarDays, "/segments"],
   ["Events", CalendarDays, "#"],
   ["Reports", BarChart3, "/reports"],
   ["Buyer Intent", Store, "#"],
@@ -315,8 +314,13 @@ export function AppShell({
 
   if (loading || !user)
     return (
-      <div className="grid min-h-screen place-items-center text-sm text-[#516f90]">
-        {loading ? "Checking session…" : "Redirecting to sign in…"}
+      <div className="grid min-h-screen place-items-center gap-3 text-sm text-[#516f90]">
+        <p>{loading ? "Checking session…" : "Redirecting to sign in…"}</p>
+        {/* Escape hatch: a session check should never leave anyone stranded on
+            this screen with no way forward. */}
+        <a className="underline" href="/?signedout=1">
+          Back to sign in
+        </a>
       </div>
     );
   return (

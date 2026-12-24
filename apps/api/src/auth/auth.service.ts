@@ -78,23 +78,48 @@ export class AuthService {
     };
   }
 
+  // A cookie that outlives the token inside it is worse than no cookie: the web
+  // middleware sees a session that the API then rejects, which used to leave the
+  // browser bouncing between "/" and "/dashboard". Expire each cookie exactly
+  // when its own token does.
+  private cookieMaxAge(token: string, fallbackMs: number) {
+    const expiry = this.jwt.decode<{ exp?: number }>(token)?.exp;
+    if (!expiry) return fallbackMs;
+    const remaining = expiry * 1000 - Date.now();
+    return remaining > 0 ? remaining : 0;
+  }
+
   setCookies(response: Response, accessToken: string, refreshToken: string) {
     const secure = this.config.get("COOKIE_SECURE", "false") === "true";
-    const sessionMaxAge = 24 * 60 * 60 * 1000;
-    response.cookie("omsons_access_token", accessToken, {
+    const fallbackMaxAge = 12 * 60 * 60 * 1000;
+    const options = {
       httpOnly: true,
-      sameSite: secure ? "none" : "lax",
+      sameSite: (secure ? "none" : "lax") as "none" | "lax",
       secure,
-      maxAge: sessionMaxAge,
       path: "/",
+    };
+    response.cookie("omsons_access_token", accessToken, {
+      ...options,
+      maxAge: this.cookieMaxAge(accessToken, fallbackMaxAge),
     });
     response.cookie("omsons_refresh_token", refreshToken, {
-      httpOnly: true,
-      sameSite: secure ? "none" : "lax",
-      secure,
-      maxAge: sessionMaxAge,
-      path: "/",
+      ...options,
+      maxAge: this.cookieMaxAge(refreshToken, fallbackMaxAge),
     });
+  }
+
+  // Clearing has to repeat the attributes the cookies were written with, or the
+  // browser keeps the originals and the stale session survives the logout.
+  clearCookies(response: Response) {
+    const secure = this.config.get("COOKIE_SECURE", "false") === "true";
+    const options = {
+      httpOnly: true,
+      sameSite: (secure ? "none" : "lax") as "none" | "lax",
+      secure,
+      path: "/",
+    };
+    response.clearCookie("omsons_access_token", options);
+    response.clearCookie("omsons_refresh_token", options);
   }
 
   async logout(refreshToken?: string) {
