@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, visibleOwnerIds } from "../common/access-scope";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
+import { buildFollowUpTask, FollowUpInput } from "../common/follow-up";
 
 const include = { contact: { select: { id: true, firstName: true, lastName: true, email: true } }, actor: { select: { id: true, name: true, email: true } }, company: { select: { id: true, name: true } }, attachments: true };
 const statuses = ["Sent", "Received", "Replied", "Bounced", "Scheduled", "No response"];
@@ -35,8 +36,11 @@ export class EmailsService {
     const emailBody = typeof body.body === "string" ? body.body.trim() : null;
     const email = await this.prisma.$transaction(async (tx) => {
       const created = await tx.email.create({ data: { companyId, contactId, actorId: user.sub, subject, direction, status, activityAt, toAddress, body: emailBody, threadId }, include });
-      const followUp = body.followUp as { enabled?: boolean; title?: string; dueAt?: string; assigneeId?: string } | undefined;
-      if (followUp?.enabled && followUp.dueAt) await tx.task.create({ data: { title: followUp.title || `Follow up on email: ${subject}`, companyId, contactId, assigneeId: followUp.assigneeId || user.sub, dueAt: new Date(followUp.dueAt), notes: `Follow-up for email: ${created.id}` } });
+      const followUpData = buildFollowUpTask(body.followUp as FollowUpInput | undefined, {
+        companyId, contactId, userId: user.sub, defaultType: "EMAIL",
+        defaultTitle: `Follow up on email: ${subject}`, notes: `Follow-up for email: ${created.id}`
+      });
+      if (followUpData) await tx.task.create({ data: followUpData as any });
       return created;
     });
     await this.activity.record(this.prisma, { companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "EMAIL", action: "created", sourceType: "EMAIL", sourceId: email.id, sourceLabel: subject, afterValues: { contactId, subject, direction, status, activityAt, toAddress }, dedupeKey: `email:${email.id}:created` });

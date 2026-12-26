@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CompanyDto } from "./companies.dto";
-import { AccessUser, canAccessOwner, isAdmin, visibleOwnerIds } from "../common/access-scope";
+import { AccessUser, canAccessOwner, canViewCompany, isAdmin, visibleOwnerIds } from "../common/access-scope";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
 
 export const COMPANY_LIFECYCLE_STAGES = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"] as const;
@@ -94,7 +94,9 @@ export class CompaniesService {
     let advancedWhere = {};
     if (query.filters) { try { advancedWhere = this.filterWhere(JSON.parse(query.filters)); } catch (error) { if (error instanceof BadRequestException) throw error; throw new BadRequestException("Invalid filters JSON"); } }
     const ownerIds = visibleOwnerIds(user);
-    const ownership = query.scope === "mine" ? { ownerId: user.sub } : { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] };
+    // "My accounts" lists what this person created; it does not follow the
+    // owner field, which anyone with access can be given.
+    const ownership = query.scope === "mine" ? { createdById: user.sub } : { OR: [{ ownerId: { in: ownerIds } }, { createdById: { in: ownerIds } }] };
     const searchWhere = search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { website: { contains: search, mode: "insensitive" as const } }, { city: { contains: search, mode: "insensitive" as const } }, { state: { contains: search, mode: "insensitive" as const } }] } : {};
     const where = { AND: [
       { isArchived: archived }, ownership, searchWhere,
@@ -125,7 +127,7 @@ export class CompaniesService {
 
   async findOne(id: string, user?: AccessUser) {
     const company = await this.prisma.company.findUnique({ where: { id }, include: this.include });
-    if (!company || (user && !canAccessOwner(user, company.ownerId) && company.createdById !== user.sub)) throw new NotFoundException("Company not found");
+    if (!company || (user && !canViewCompany(user, company))) throw new NotFoundException("Company not found");
     const latestAudit = await this.db.auditLog.findFirst({
       where: { entityId: id, entity: { in: ["CompaniesController", "Company"] } },
       orderBy: { createdAt: "desc" },
@@ -158,7 +160,9 @@ export class CompaniesService {
   async update(id: string, dto: CompanyDto, user?: AccessUser) {
     const data = this.normalize(dto);
     const existing = await this.findOne(id, user);
-    if (user) data.ownerId = user.sub;
+    // Editing an account must never move it to the editor: ownership only
+    // changes when the request actually asks for a different owner.
+    delete data.ownerId;
     await this.validateParent(id, data.parentCompanyId);
     // PATCH requests from the detail header only contain one editable field.
     // Do not let normalize()'s create-time defaults overwrite omitted values.
@@ -170,8 +174,9 @@ export class CompaniesService {
 
     if (dto.ownerName !== undefined) {
       (data as Record<string, unknown>).ownerName = String(dto.ownerName ?? "").trim().replace(/\s+/g, " ") || null;
-      if (user) data.ownerId = user.sub;
     }
+    // An explicit owner change is still honoured; "" clears the owner.
+    if (dto.ownerId !== undefined) data.ownerId = dto.ownerId ? String(dto.ownerId) : null;
     const company = await this.prisma.company.update({ where: { id }, data, include: this.include });
     const changedFields = COMPANY_TRACKED_FIELDS
       .filter((field) => diffValue((existing as Record<string, unknown>)[field]) !== diffValue((company as Record<string, unknown>)[field]))
@@ -214,7 +219,7 @@ export class CompaniesService {
   async overview(id: string, user: AccessUser) {
     // The same rule findOne applies, without its contact/deal includes or audit lookup.
     const access = await this.prisma.company.findUnique({ where: { id }, select: { id: true, ownerId: true, createdById: true } });
-    if (!access || (!canAccessOwner(user, access.ownerId) && access.createdById !== user.sub)) throw new NotFoundException("Company not found");
+    if (!access || !canViewCompany(user, access)) throw new NotFoundException("Company not found");
     const owners = visibleOwnerIds(user);
     const now = new Date();
     const ownedByVisible = { ownerId: { in: owners } };

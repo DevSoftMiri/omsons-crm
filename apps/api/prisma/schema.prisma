@@ -28,6 +28,7 @@ model User {
   ownedContacts          Contact[]               @relation("ContactOwner")
   ownedDeals             Deal[]                  @relation("DealOwner")
   followUps              FollowUp[]
+  stageLabels            StageLabel[]
   assignedLeads          Lead[]                  @relation("LeadOwner")
   meetings               Meeting[]
   notes                  Note[]
@@ -269,10 +270,27 @@ model PipelineStage {
   deals       Deal[]    @relation("DealStageRecord")
   leads       Lead[]
   pipeline    Pipeline? @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  userLabels  StageLabel[]
 
   @@unique([pipelineId, name])
   @@index([pipelineId, order])
   @@index([order])
+}
+
+/// A board heading renamed by one person. It changes only what that person
+/// sees: the stage itself, and every deal on it, keep their real name.
+model StageLabel {
+  id        String        @id @default(cuid())
+  userId    String
+  stageId   String
+  label     String
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stage     PipelineStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, stageId])
+  @@index([userId])
 }
 
 model Pipeline {
@@ -498,6 +516,7 @@ model Note {
   title     String?
   companyId String?
   followUps FollowUp[]
+  followUpTasks Task[]     @relation("NoteFollowUpTask")
   author    User?          @relation(fields: [authorId], references: [id])
   company   Company?       @relation(fields: [companyId], references: [id])
   contact   Contact?       @relation(fields: [contactId], references: [id])
@@ -535,6 +554,8 @@ model Task {
   status      TaskStatus @default(TODO)
   contactId   String?
   createdById String?
+  noteId      String?
+  note        Note?      @relation("NoteFollowUpTask", fields: [noteId], references: [id])
   assignee    User?      @relation("TaskAssignee", fields: [assigneeId], references: [id])
   createdBy   User?      @relation("TaskCreator", fields: [createdById], references: [id])
   company     Company?   @relation(fields: [companyId], references: [id])
@@ -544,8 +565,10 @@ model Task {
   @@index([createdById])
   @@index([dueAt])
   @@index([doneAt])
+  @@index([noteId])
   @@index([companyId, doneAt, dueAt])
   @@index([contactId, doneAt, dueAt])
+  @@index([companyId, taskType, doneAt])
 }
 
 model FollowUp {

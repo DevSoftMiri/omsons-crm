@@ -39,6 +39,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 type Company = {
   id: string;
   ownerId?: string | null;
+  createdById?: string | null;
   name: string;
   phone?: string | null;
   createdAt?: string;
@@ -418,6 +419,7 @@ const BOARD_COLUMNS: BoardColumn[] = [
 type CompanyCard = {
   id: string;
   ownerId?: string | null;
+  createdById?: string | null;
   name: string;
   owner: string;
   industry: string;
@@ -659,6 +661,7 @@ export function CompaniesListPage() {
     const toCard = (company: Company, stage: string): CompanyCard => ({
       id: company.id,
       ownerId: company.ownerId,
+      createdById: company.createdById,
       name: company.name,
       owner: companyOwnerLabel(company),
       industry: company.industry || 'No industry',
@@ -713,7 +716,7 @@ export function CompaniesListPage() {
   const createBounds = dateRangeBounds(createRange);
   const visibleCompanies = sortRecords(
     companies.filter((company) => {
-      if (accountScope === 'mine' && company.ownerId !== userId) return false;
+      if (accountScope === 'mine' && company.createdById !== userId) return false;
       if (
         ownerFilter &&
         company.owner?.id !== ownerFilter &&
@@ -1258,7 +1261,7 @@ export function CompaniesListPage() {
                 ? Object.fromEntries(
                     Object.entries(board).map(([column, cards]) => [
                       column,
-                      cards.filter((card) => card.ownerId === userId),
+                      cards.filter((card) => card.createdById === userId),
                     ]),
                   )
                 : board

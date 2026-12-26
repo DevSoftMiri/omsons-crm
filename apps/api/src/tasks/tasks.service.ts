@@ -2,11 +2,18 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, canAccessOwner, visibleOwnerIds } from "../common/access-scope";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
+import { parseActivityDate } from "../common/follow-up";
 
-const parseActivityDate = (value: unknown) => {
-  const raw = String(value);
-  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+05:30`);
+/**
+ * A follow-up records where it came from in its notes field. Deriving the
+ * origin here lets every client badge follow-ups without a schema change.
+ */
+const followUpOrigin = (notes?: string | null) => {
+  const match = /^Follow-up for (note|call|email):/i.exec(String(notes ?? "").trim());
+  return match ? (match[1].toUpperCase() as "NOTE" | "CALL" | "EMAIL") : null;
 };
+
+
 
 @Injectable()
 export class TasksService {
@@ -19,12 +26,25 @@ export class TasksService {
     contact: { select: { id: true, firstName: true, lastName: true } },
   };
 
-  async list(companyId?: string, contactId?: string, user?: AccessUser) {
-    return this.prisma.task.findMany({
-      where: { companyId: companyId || undefined, contactId: contactId || undefined, ...(user && visibleOwnerIds(user) ? { assigneeId: { in: visibleOwnerIds(user) } } : {}) },
+  async list(companyId?: string, contactId?: string, user?: AccessUser, query: Record<string, string | undefined> = {}) {
+    const limit = Math.min(Math.max(Number(query.limit) || 0, 0) || 500, 500);
+    const dueBefore = query.dueBefore ? new Date(query.dueBefore) : null;
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        companyId: companyId || undefined,
+        contactId: contactId || undefined,
+        ...(user && visibleOwnerIds(user) ? { assigneeId: { in: visibleOwnerIds(user) } } : {}),
+        // assigneeId=me is resolved here so a client never has to know its own id.
+        ...(query.assigneeId ? { assigneeId: query.assigneeId === "me" ? user?.sub : query.assigneeId } : {}),
+        ...(query.open === "true" ? { doneAt: null, status: { not: "COMPLETED" } } : {}),
+        ...(query.followUpsOnly === "true" ? { notes: { startsWith: "Follow-up for " } } : {}),
+        ...(dueBefore && !Number.isNaN(dueBefore.getTime()) ? { dueAt: { lte: dueBefore } } : {}),
+      },
       include: this.include,
       orderBy: [{ status: "asc" }, { dueAt: "asc" }, { createdAt: "desc" }],
+      take: limit,
     });
+    return tasks.map((task) => ({ ...task, origin: followUpOrigin(task.notes) }));
   }
 
   async reminders(user: AccessUser) {

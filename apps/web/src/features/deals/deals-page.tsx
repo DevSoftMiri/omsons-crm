@@ -49,6 +49,7 @@ import { useSearchParams } from 'next/navigation';
 import { SortMenu, type SortDirection } from '@/components/ui/sort-menu';
 import { sortRecords } from '@/components/ui/sort-records';
 import { useAuth } from '@/features/auth/auth-provider';
+import { useStageLabels } from './use-stage-labels';
 import {
   TaskFormModal,
   type TaskFormOption,
@@ -1028,6 +1029,7 @@ export function DealsPage() {
                 loadDeals(selectedPipeline?.name, undefined, { quiet: true })
               }
               stages={selectedPipeline?.stages ?? []}
+              userId={user?.id}
               onDealWon={() => setConfettiKey((key) => key + 1)}
               onEditDeal={(deal) => setEditingDeal(deal)}
             />
@@ -2104,6 +2106,7 @@ function DealsBoard({
   onDealWon,
   onEditDeal,
   stages: pipelineStages,
+  userId,
 }: {
   onCreateDeal: () => void;
   onCreateTask: (deal: Deal) => void;
@@ -2117,9 +2120,14 @@ function DealsBoard({
   onDealWon?: () => void;
   onEditDeal: (deal: Deal) => void;
   stages: PipelineStage[];
+  userId?: string;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
   const horizontalScrollRef = useRef<HTMLDivElement>(null);
+  // Board headings can be renamed per person; the stage keeps its real name.
+  const stageLabels = useStageLabels(userId);
+  const [renamingStageId, setRenamingStageId] = useState('');
+  const [renameDraft, setRenameDraft] = useState('');
   const [boardWidth, setBoardWidth] = useState({ content: 0, viewport: 0 });
   const [columnHeight, setColumnHeight] = useState(0);
   const [dropStage, setDropStage] = useState<string | null>(null);
@@ -2235,6 +2243,14 @@ function DealsBoard({
   };
   return (
     <>
+      {stageLabels.error ? (
+        <p
+          className="mb-2 rounded-md border border-[#f3c5ca] bg-[#fff3f3] px-3 py-2 text-xs font-semibold text-[#c52b3d]"
+          role="alert"
+        >
+          {stageLabels.error}
+        </p>
+      ) : null}
       <div
         ref={boardRef}
         className="flex w-full min-w-0 max-w-full gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-3 [scrollbar-width:none] [touch-action:pan-x] [&::-webkit-scrollbar]:hidden"
@@ -2259,6 +2275,7 @@ function DealsBoard({
       >
         {pipelineStages.map((stage) => {
           const label = stage.name;
+          const displayLabel = stageLabels.labelFor(stage.id, stage.name);
           // Keep the first default stage consistent with the plain headers used
           // by the other deal columns (older pipeline data may store it blue).
           const color =
@@ -2296,11 +2313,45 @@ function DealsBoard({
               }}
             >
               <div className="sticky top-0 z-30 -mx-2.5 mb-2 flex min-h-[42px] shrink-0 items-center bg-[#f4f4f4] px-2.5 pb-2 pt-2.5 shadow-[0_2px_0_#f4f4f4]">
-                <span
-                  className={`inline-flex rounded-md px-3 py-1 text-sm font-bold ${color}`}
-                >
-                  {label}
-                </span>
+                {renamingStageId === stage.id ? (
+                  <input
+                    autoFocus
+                    className="w-[190px] rounded-md border border-[#1683ff] px-2 py-1 text-sm font-bold text-[#213343] outline-none"
+                    value={renameDraft}
+                    maxLength={40}
+                    aria-label={`Rename the ${label} board`}
+                    onChange={(event) => setRenameDraft(event.target.value)}
+                    onBlur={() => {
+                      void stageLabels.rename(stage.id, renameDraft, stage.name);
+                      setRenamingStageId('');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setRenamingStageId('');
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    className={`inline-flex cursor-text select-none rounded-md px-3 py-1 text-sm font-bold ${color}`}
+                    title={
+                      displayLabel === stage.name
+                        ? 'Double-click to rename this board for yourself'
+                        : `Your name for "${stage.name}". Double-click to change it; clear it to restore the default.`
+                    }
+                    onDoubleClick={() => {
+                      setRenameDraft(displayLabel);
+                      setRenamingStageId(stage.id);
+                    }}
+                  >
+                    {displayLabel}
+                  </span>
+                )}
                 <span className="ml-3 text-sm font-semibold text-[#516f90]">
                   {deals.filter((deal) => deal.stage === label).length}
                 </span>

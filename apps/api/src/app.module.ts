@@ -21,6 +21,7 @@ import { SegmentsService } from "./segments/segments.service";
 import { ContactsModule } from "./contacts/contacts.module";
 import { ProductsModule } from "./products/products.module";
 import { PipelinesModule } from "./pipelines/pipelines.module";
+import { StageLabelsModule } from "./stage-labels/stage-labels.module";
 import { MeetingsModule } from "./meetings/meetings.module";
 import { NotesModule } from "./notes/notes.module";
 import { TasksModule } from "./tasks/tasks.module";
@@ -74,6 +75,7 @@ const queueModules = queueEnabled ? [
     ContactsModule,
     ProductsModule,
     PipelinesModule,
+    StageLabelsModule,
     MeetingsModule,
     NotesModule,
     TasksModule,

@@ -83,7 +83,7 @@ const repairContactText = (value?: string | null) => {
   }
 };
 type CompanyDeal = { id: string; name: string; amount?: number | string | null; stage?: string | null; pipeline?: string | null; priority?: string | null; closeDate?: string | null; contactId?: string | null; company?: { id: string; name: string } | null; contact?: { id: string; firstName: string; lastName?: string | null } | null };
-type CompanyNote = { id: string; title?: string | null; body: string; createdAt: string; links?: Array<{ activityId: string; kind: string }> };
+type CompanyNote = { id: string; title?: string | null; body: string; createdAt: string; links?: Array<{ activityId: string; kind: string }>; followUpTasks?: Array<{ id: string; title: string; taskType?: string | null; dueAt?: string | null; status?: string | null; doneAt?: string | null; assignee?: { id: string; name: string } | null }> };
 type CompanyTask = { id: string; title: string; companyId: string; status?: "TODO" | "IN_PROGRESS" | "WAITING" | "COMPLETED"; dueAt?: string | null; reminderAt?: string | null; taskType?: string | null; priority?: string | null; queue?: string | null; notes?: string | null; doneAt?: string | null; assignee?: { id: string; name: string } | null; company?: { id: string; name: string } | null };
 type EmailAttachment = { id: string; filename: string; mimeType: string; size: number; inline?: boolean };
 type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; fromAddress?: string | null; body?: string | null; bodyHtml?: string | null; errorMessage?: string | null; attachments?: EmailAttachment[]; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null; actor?: { id: string; name?: string | null; email?: string | null } | null };
@@ -119,6 +119,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
   const [meetingModalOpen, setMeetingModalOpen] = useState(false);
   const [callModalOpen, setCallModalOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [editingNote, setEditingNote] = useState<CompanyNote | null>(null);
   const [companyMeetings, setCompanyMeetings] = useState<Meeting[]>([]);
   const [companyNotes, setCompanyNotes] = useState<CompanyNote[]>([]);
   const [companyTasks, setCompanyTasks] = useState<CompanyTask[]>([]);
@@ -282,7 +283,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
           <span className="font-semibold text-[#213343]">{company?.name ?? "Loading account..."}</span>
         </div>
 
-        <CompanyHeader compact={headerCompact && !accountInformationExpanded} company={company} companies={companies} users={users} onRefresh={loadCompany} onOpenMeeting={() => void openMeeting()} onOpenCall={() => setCallModalOpen(true)} onOpenTask={() => setTaskModalOpen(true)} onOpenNote={() => setNoteModalOpen(true)} onAccountInformationExpandedChange={setAccountInformationExpanded} />
+        <CompanyHeader compact={headerCompact && !accountInformationExpanded} company={company} companies={companies} users={users} onRefresh={loadCompany} onOpenMeeting={() => void openMeeting()} onOpenCall={() => setCallModalOpen(true)} onOpenTask={() => setTaskModalOpen(true)} onOpenNote={() => { setEditingNote(null); setNoteModalOpen(true); }} onAccountInformationExpandedChange={setAccountInformationExpanded} />
         <section className="mt-4 space-y-3">
 
             <div className="grid grid-cols-5 border-b border-[#dbe4ed] bg-transparent text-sm">
@@ -310,7 +311,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
                   error={overviewError}
                   onReload={() => void refreshOverview()}
                   onRefresh={refreshOverview}
-                  onOpenNote={() => setNoteModalOpen(true)}
+                  onOpenNote={() => { setEditingNote(null); setNoteModalOpen(true); }}
                   onOpenTask={() => { setEditingTask(null); setTaskModalOpen(true); }}
                   onOpenMeeting={() => void openMeeting()}
                   onOpenCall={() => setCallModalOpen(true)}
@@ -327,7 +328,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
             {activeTab === "Activities" ? (
               <div className={`relative min-w-0 grid gap-4 pt-2 ${rightRailCollapsed ? "xl:grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_380px]"}`}>
-                <ActivityWorkspace initialType={activityFilter} company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onOpenNote={() => setNoteModalOpen(true)} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
+                <ActivityWorkspace initialType={activityFilter} company={company} meetings={companyMeetings} calls={companyCalls} emails={companyEmails} notes={companyNotes} tasks={companyTasks} loading={meetingsLoading} error={meetingsError} onOpenCall={() => setCallModalOpen(true)} onPhoneCall={() => showToast("Making a phone call from the CRM — this feature would be available soon.")} onOpenEmail={() => setEmailModalOpen(true)} onComposeEmail={() => setComposeOpen(true)} onOpenMeeting={() => void openMeeting()} onOpenNote={() => { setEditingNote(null); setNoteModalOpen(true); }} onEditNote={(note) => { setEditingNote(note); setNoteModalOpen(true); }} onCreateTask={() => { setEditingTask(null); setTaskModalOpen(true); }} onEditTask={(task) => { setEditingTask(task); setTaskModalOpen(true); }} onTaskChange={loadCompany} />
                 <button className={`absolute top-8 z-10 hidden h-9 w-9 place-items-center rounded-full border border-[#9fb3c8] bg-white shadow-sm xl:grid ${rightRailCollapsed ? "right-0" : "right-[calc(380px+1rem)]"}`} onClick={() => setRightRailCollapsed((collapsed) => !collapsed)} type="button" aria-label="Toggle related records">
                   <ChevronRight className={`h-4 w-4 transition ${rightRailCollapsed ? "rotate-180" : ""}`} />
                 </button>
@@ -357,7 +358,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
             ) : null}
         </section>
       </div>
-      {noteModalOpen && company ? <CreateNoteModal company={company} users={users} onClose={() => setNoteModalOpen(false)} onSaved={async () => { setNoteModalOpen(false); await loadCompany(); }} /> : null}
+      {noteModalOpen && company ? <CreateNoteModal key={editingNote?.id ?? "new"} company={company} users={users} currentUserId={user?.id} currentUserName={user?.name} note={editingNote} onClose={() => { setNoteModalOpen(false); setEditingNote(null); }} onSaved={async () => { setNoteModalOpen(false); setEditingNote(null); await loadCompany(); }} /> : null}
       {callModalOpen && company ? (
         <LogCallModal
           company={{ id: company.id, name: company.name }}
@@ -684,16 +685,71 @@ function PlaceholderTab({ title }: { title: string }) {
   );
 }
 
-function CreateNoteModal({ company, users, onClose, onSaved }: { company: CompanyRecord; users: Array<{ id: string; name: string }>; onClose: () => void; onSaved: () => Promise<void> }) {
+/** A searchable owner dropdown; the list of users can be long. */
+function OwnerPicker({ value, options, onChange, placeholder = "Select an owner" }: { value: string; options: Array<{ id: string; name: string }>; onChange: (id: string) => void; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    searchRef.current?.focus();
+    const closeOnOutsideClick = (event: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [open]);
+  const selected = options.find((option) => option.id === value);
+  const term = query.trim().toLowerCase();
+  const matches = term ? options.filter((option) => option.name.toLowerCase().includes(term)) : options;
+  const choose = (id: string) => { onChange(id); setOpen(false); setQuery(""); };
+  return <div className="relative" ref={boxRef}
+    onKeyDown={(event) => { if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); setQuery(""); } }}>
+    <button type="button" className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-[#cbd6e2] bg-white px-3 py-2 text-left text-sm font-normal text-[#213343]" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+      <span className={selected ? "" : "text-[#8293a6]"}>{selected?.name ?? placeholder}</span>
+      <ChevronDown className={`h-4 w-4 shrink-0 text-[#516f90] transition ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open ? <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-[#cbd6e2] bg-white shadow-lg">
+      <label className="flex items-center gap-2 border-b border-[#e7edf3] px-3 py-2">
+        <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
+        <input ref={searchRef} className="min-w-0 flex-1 bg-transparent text-sm font-normal text-[#213343] outline-none" placeholder="Search people" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <ul className="max-h-52 overflow-y-auto py-1" role="listbox">
+        {matches.length ? matches.map((option) => <li key={option.id} role="option" aria-selected={option.id === value}>
+          <button type="button" className={`block w-full px-3 py-2 text-left text-sm font-normal ${option.id === value ? "bg-[#eef6f6] font-semibold text-[#006b70]" : "text-[#213343] hover:bg-[#f7f9fb]"}`} onClick={() => choose(option.id)}>{option.name}</button>
+        </li>) : <li className="px-3 py-3 text-sm text-[#8293a6]">No people match "{query.trim()}".</li>}
+      </ul>
+    </div> : null}
+  </div>;
+}
+
+function CreateNoteModal({ company, users, currentUserId, currentUserName, note, onClose, onSaved }: { company: CompanyRecord; users: Array<{ id: string; name: string }>; currentUserId?: string; currentUserName?: string; note?: CompanyNote | null; onClose: () => void; onSaved: () => Promise<void> }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [followUp, setFollowUp] = useState(false);
-  const [followUpType, setFollowUpType] = useState("TASK");
-  const [followUpTitle, setFollowUpTitle] = useState("");
-  const [ownerId, setOwnerId] = useState("");
-  const [dueAt, setDueAt] = useState(() => currentLocalDateTimeInput(2 * 86400000));
+  const editing = Boolean(note);
+  const [title, setTitle] = useState(note?.title ?? "");
+  const [body, setBody] = useState(note?.body ?? "");
+  // The editor is uncontrolled, so an existing note's HTML is written in once.
+  useEffect(() => { if (editorRef.current && note?.body) editorRef.current.innerHTML = note.body; }, [note?.id]);
+  const existingFollowUp = note?.followUpTasks?.find((task) => !task.doneAt) ?? null;
+  const [followUp, setFollowUp] = useState(Boolean(existingFollowUp));
+  const [followUpType, setFollowUpType] = useState(() => { const stored = String(existingFollowUp?.taskType ?? "").toUpperCase(); return stored === "CALL" || stored === "EMAIL" ? stored : "TASK"; });
+  const [followUpTitle, setFollowUpTitle] = useState(existingFollowUp?.title ?? note?.title ?? "");
+  // While the follow-up title is untouched it mirrors the note title.
+  const followUpTitleEdited = useRef(Boolean(existingFollowUp));
+  // A follow-up task is only visible to its assignee, so it always starts
+  // owned by whoever is writing the note rather than by nobody.
+  const [ownerId, setOwnerId] = useState(existingFollowUp?.assignee?.id || currentUserId || users[0]?.id || "");
+  // /users can come back empty for some roles; without this the signed-in
+  // person would have no option to match and the field would look unset.
+  const ownerOptions = [
+    ...(currentUserId ? [{ id: currentUserId, name: `${currentUserName || "You"} (you)` }] : []),
+    ...(existingFollowUp?.assignee && existingFollowUp.assignee.id !== currentUserId ? [existingFollowUp.assignee] : []),
+    ...users.filter((entry) => entry.id !== currentUserId && entry.id !== existingFollowUp?.assignee?.id),
+  ];
+  const [dueAt, setDueAt] = useState(() => toLocalDateTimeInput(existingFollowUp?.dueAt) || currentLocalDateTimeInput(2 * 86400000));
+  // An existing follow-up may already be overdue, so only a date the person
+  // changes has to be in the future.
+  const initialDueAt = useRef(toLocalDateTimeInput(existingFollowUp?.dueAt));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [activeFormat, setActiveFormat] = useState({ bold: false, italic: false, underline: false, strikeThrough: false, insertUnorderedList: false, insertOrderedList: false, blockquote: false });
@@ -735,10 +791,51 @@ function CreateNoteModal({ company, users, onClose, onSaved }: { company: Compan
   };
   const isFormatActive = (command: string, value?: string) => command === "formatBlock" ? (value === "blockquote" ? activeFormat.blockquote : false) : command in activeFormat ? activeFormat[command as keyof typeof activeFormat] : false;
   const plainBody = body.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
-  const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!plainBody) { setError("Note content is required"); return; } setSaving(true); setError(""); try { const response = await fetch(`${API_URL}/notes`, { method: "POST", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ title, body, companyId: company.id, followUp: followUp ? { enabled: true, title: followUpTitle || title || plainBody.slice(0, 80), type: followUpType, dueAt, ownerId } : undefined }) }); if (!response.ok) { const payload = await response.json().catch(() => null) as { message?: string } | null; throw new Error(payload?.message || "Unable to create note"); } await onSaved(); } catch (submitError) { setError(submitError instanceof Error ? submitError.message : "Unable to create note"); } finally { setSaving(false); } };
+  const followUpTypeLabels: Record<string, string> = { TASK: "To-do", CALL: "Call", EMAIL: "Email" };
   const presets = [{ label: "In 2 business days", days: 2 }, { label: "In 3 business days", days: 3 }, { label: "In 1 week", days: 5 }, { label: "In 2 weeks", days: 10 }, { label: "In 1 month", days: 22 }];
-  const businessDate = (days: number) => { const date = new Date(); let added = 0; while (added < days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } return date.toLocaleDateString(); };
-  return <div className="fixed inset-0 z-[110] grid place-items-center bg-[#111827]/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><form className="flex max-h-[92vh] w-full max-w-[850px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onSubmit={submit}><div className="flex items-center justify-between border-b border-[#dbe4ed] px-5 py-4"><h2 className="text-lg font-bold text-[#213343]">Create note</h2><button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#8293a6]">Note title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-normal text-[#213343]" placeholder="Enter a note title" value={title} onChange={(event) => { setTitle(event.target.value); if (!followUpTitle) setFollowUpTitle(event.target.value); }} /></label><label className="text-xs font-semibold text-[#8293a6]">Account<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-3 py-2 text-sm font-normal text-[#213343]" value={company.name} readOnly /></label></div><label className="mt-4 block text-xs font-semibold text-[#8293a6]">Note<div className="mt-1 overflow-hidden rounded-md border border-[#cbd6e2]"><div className="flex flex-wrap gap-1 border-b border-[#dbe4ed] bg-[#f7f9fb] p-2">{[["Paragraph", "formatBlock", "p"], ["B", "bold"], ["I", "italic"], ["U", "underline"], ["S", "strikeThrough"], ["\u2022 List", "insertUnorderedList"], ["1. List", "insertOrderedList"], ["Quote", "formatBlock", "blockquote"], ["Link", "link"]].map(([label, command, value]) => <button key={`${label}-${command}`} type="button" className={`rounded px-2 py-1 text-xs font-semibold ${isFormatActive(command, value) ? "bg-[#007a8a] text-white" : "text-[#213343] hover:bg-white"}`} aria-pressed={isFormatActive(command, value)} aria-label={label} onClick={() => applyFormat(command, value)}>{label}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Note content" data-placeholder="Start typing your company notes..." className="min-h-40 p-4 text-sm font-normal text-[#213343] outline-none empty:before:text-[#9aaabd] empty:before:content-[attr(data-placeholder)]" onInput={(event) => setBody(event.currentTarget.innerHTML)} onFocus={refreshFormat} onMouseUp={refreshFormat} onKeyUp={refreshFormat} /></div></label><p className="mt-2 text-[11px] text-[#8293a6]">Write paragraphs, bullet points, numbered lists, or a mix of formats.</p><label className="mt-5 flex items-center gap-2 border-t border-[#e7edf3] pt-4 text-sm text-[#213343]"><input type="checkbox" checked={followUp} onChange={(event) => setFollowUp(event.target.checked)} />Create a follow-up activity</label>{followUp ? <div className="mt-3 grid gap-3 rounded-lg bg-[#f7f9fb] p-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#516f90]">Activity type<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpType} onChange={(event) => setFollowUpType(event.target.value)}><option value="TASK">To-do</option><option value="CALL">Call</option><option value="EMAIL">Email</option></select></label><label className="text-xs font-semibold text-[#516f90]">Assigned to<select className="mt-1 w-full rounded border px-2 py-2 text-sm" value={ownerId} onChange={(event) => setOwnerId(event.target.value)}><option value="">No owner</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="text-xs font-semibold text-[#516f90] sm:col-span-2">Follow-up title<input className="mt-1 w-full rounded border px-2 py-2 text-sm" value={followUpTitle || title} onChange={(event) => setFollowUpTitle(event.target.value)} /></label><div className="sm:col-span-2"><p className="text-xs font-semibold text-[#516f90]">Follow-up date and time</p><div className="mt-1 flex flex-wrap gap-2">{presets.map((preset) => <button type="button" key={preset.label} className="rounded border px-2 py-1 text-xs" onClick={() => { const date = new Date(); let added = 0; while (added < preset.days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; } setDueAt(date.toISOString().slice(0, 16)); }}>{preset.label} ({businessDate(preset.days)})</button>)}<input className="rounded border px-2 py-1 text-sm" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></div></div></div> : null}{error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}</div><div className="flex justify-end gap-3 border-t border-[#dbe4ed] px-5 py-4"><button type="button" className="rounded-md border border-[#cbd6e2] px-4 py-2 text-sm" onClick={onClose}>Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#007a83] px-5 py-2 text-sm font-semibold text-white">{saving ? "Creating..." : "Create note"}</button></div></form></div>;
+  // Presets keep the time of day already chosen and are written in local time,
+  // so the chip's date and the datetime field can never disagree.
+  const presetValue = (days: number) => {
+    const chosen = dueAt ? new Date(dueAt) : null;
+    const base = chosen && !Number.isNaN(chosen.getTime()) ? chosen : new Date();
+    const date = new Date();
+    date.setHours(base.getHours(), base.getMinutes(), 0, 0);
+    let added = 0;
+    while (added < days) { date.setDate(date.getDate() + 1); if (date.getDay() !== 0 && date.getDay() !== 6) added++; }
+    return toLocalDateTimeInput(date.toISOString());
+  };
+  const presetOptions = presets.map((preset) => ({ ...preset, value: presetValue(preset.days) }));
+  const dueDate = dueAt ? new Date(dueAt) : null;
+  const dueValid = Boolean(dueDate && !Number.isNaN(dueDate.getTime()));
+  const dueInFuture = dueValid && (dueDate as Date).getTime() > Date.now();
+  const dueUnchanged = Boolean(initialDueAt.current) && dueAt === initialDueAt.current;
+  const followUpError = !followUp ? "" : !dueValid ? "Pick a follow-up date and time" : !dueInFuture && !dueUnchanged ? "The follow-up must be in the future" : !ownerId ? "Choose who the follow-up is assigned to" : "";
+  const ownerName = users.find((entry) => entry.id === ownerId)?.name ?? "";
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!plainBody) { setError("Note content is required"); return; }
+    if (followUpError) { setError(followUpError); return; }
+    setSaving(true); setError("");
+    try {
+      const response = await fetch(`${API_URL}/notes${editing ? `/${note?.id}` : ""}`, {
+        method: editing ? "PATCH" : "POST",
+        headers: createHeaders(createIdempotencyKey()),
+        body: JSON.stringify({
+          title, body,
+          ...(editing ? {} : { companyId: company.id }),
+          // When editing, an unchecked box is sent too: it clears an open follow-up.
+          followUp: followUp
+            ? { enabled: true, title: followUpTitle.trim() || title.trim() || plainBody.slice(0, 80), type: followUpType, dueAt: localDateTimeToIso(dueAt), ownerId: ownerId || undefined }
+            : editing ? { enabled: false } : undefined
+        })
+      });
+      if (!response.ok) { const payload = await response.json().catch(() => null) as { message?: string } | null; throw new Error([payload?.message].flat().filter(Boolean).join(", ") || `Unable to ${editing ? "save" : "create"} note`); }
+      await onSaved();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : `Unable to ${editing ? "save" : "create"} note`);
+    } finally { setSaving(false); }
+  };
+  return <div className="fixed inset-0 z-[110] grid place-items-center bg-[#111827]/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><form className="flex max-h-[92vh] w-full max-w-[850px] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onSubmit={submit}><div className="flex items-center justify-between border-b border-[#dbe4ed] px-5 py-4"><h2 className="text-lg font-bold text-[#213343]">{editing ? "Edit note" : "Create note"}</h2><button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#8293a6]">Note title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-normal text-[#213343]" placeholder="Enter a note title" value={title} onChange={(event) => { setTitle(event.target.value); if (!followUpTitleEdited.current) setFollowUpTitle(event.target.value); }} /></label><label className="text-xs font-semibold text-[#8293a6]">Account<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-[#f7f9fb] px-3 py-2 text-sm font-normal text-[#213343]" value={company.name} readOnly /></label></div><label className="mt-4 block text-xs font-semibold text-[#8293a6]">Note<div className="mt-1 overflow-hidden rounded-md border border-[#cbd6e2]"><div className="flex flex-wrap gap-1 border-b border-[#dbe4ed] bg-[#f7f9fb] p-2">{[["Paragraph", "formatBlock", "p"], ["B", "bold"], ["I", "italic"], ["U", "underline"], ["S", "strikeThrough"], ["\u2022 List", "insertUnorderedList"], ["1. List", "insertOrderedList"], ["Quote", "formatBlock", "blockquote"], ["Link", "link"]].map(([label, command, value]) => <button key={`${label}-${command}`} type="button" className={`rounded px-2 py-1 text-xs font-semibold ${isFormatActive(command, value) ? "bg-[#007a8a] text-white" : "text-[#213343] hover:bg-white"}`} aria-pressed={isFormatActive(command, value)} aria-label={label} onClick={() => applyFormat(command, value)}>{label}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Note content" data-placeholder="Start typing your company notes..." className="min-h-40 p-4 text-sm font-normal text-[#213343] outline-none empty:before:text-[#9aaabd] empty:before:content-[attr(data-placeholder)]" onInput={(event) => setBody(event.currentTarget.innerHTML)} onFocus={refreshFormat} onMouseUp={refreshFormat} onKeyUp={refreshFormat} /></div></label><p className="mt-2 text-[11px] text-[#8293a6]">Write paragraphs, bullet points, numbered lists, or a mix of formats.</p><label className="mt-5 flex items-center gap-2 border-t border-[#e7edf3] pt-4 text-sm text-[#213343]"><input type="checkbox" checked={followUp} onChange={(event) => setFollowUp(event.target.checked)} />{editing ? (existingFollowUp ? "Follow-up activity" : "Create a follow-up activity") : "Create a follow-up activity"}</label>{existingFollowUp && !followUp ? <p className="mt-2 text-xs font-semibold text-[#b02a37]">Saving now will remove the scheduled follow-up task.</p> : null}{followUp ? <div className="mt-3 space-y-4 rounded-lg border border-[#dbe4ed] bg-[#f7f9fb] p-4"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#516f90]">Activity type<select className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-white px-2 py-2 text-sm font-normal text-[#213343]" value={followUpType} onChange={(event) => setFollowUpType(event.target.value)}><option value="TASK">To-do</option><option value="CALL">Call</option><option value="EMAIL">Email</option></select></label><div className="text-xs font-semibold text-[#516f90]"><span>Assigned to</span><OwnerPicker value={ownerId} options={ownerOptions} onChange={setOwnerId} /></div></div><label className="block text-xs font-semibold text-[#516f90]">Follow-up title<input className="mt-1 w-full rounded-md border border-[#cbd6e2] bg-white px-3 py-2 text-sm font-normal text-[#213343]" placeholder="What is the follow-up about?" value={followUpTitle} onChange={(event) => { followUpTitleEdited.current = true; setFollowUpTitle(event.target.value); }} /></label><div><p className="text-xs font-semibold text-[#516f90]">Follow-up date and time</p><div className="mt-2 flex flex-wrap gap-2">{presetOptions.map((preset) => <button type="button" key={preset.label} aria-pressed={dueAt === preset.value} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${dueAt === preset.value ? "border-[#006b70] bg-[#006b70] text-white" : "border-[#cbd6e2] bg-white text-[#213343] hover:border-[#006b70]"}`} onClick={() => setDueAt(preset.value)}>{preset.label} ({new Date(preset.value).toLocaleDateString()})</button>)}</div><input className="mt-2 w-full rounded-md border border-[#cbd6e2] bg-white px-3 py-2 text-sm text-[#213343] sm:w-64" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></div>{followUpError ? <p className="text-xs font-semibold text-[#dc2626]">{followUpError}</p> : <p className="text-xs text-[#516f90]">A <strong>{followUpTypeLabels[followUpType] ?? "To-do"}</strong> task{ownerName ? ` for ${ownerName}` : ""} will be {existingFollowUp ? "updated" : "created"} for {company.name}, due {(dueDate as Date).toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}. It appears on the Tasks tab and under {followUpTypeLabels[followUpType] === "Call" ? "Calls" : followUpTypeLabels[followUpType] === "Email" ? "Emails" : "Tasks"}.</p>}</div> : null}{error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}</div><div className="flex justify-end gap-3 border-t border-[#dbe4ed] px-5 py-4"><button type="button" className="rounded-md border border-[#cbd6e2] px-4 py-2 text-sm" onClick={onClose}>Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#007a83] px-5 py-2 text-sm font-semibold text-white">{saving ? (editing ? "Saving..." : "Creating...") : editing ? "Save note" : "Create note"}</button></div></form></div>;
 }
 
 function CompanyHeader({ compact, company, companies, users, onRefresh, onOpenMeeting, onOpenCall, onOpenTask, onOpenNote, onAccountInformationExpandedChange }: { compact: boolean; company: CompanyRecord | null; companies: CompanyRecord[]; users: Array<{ id: string; name: string }>; onRefresh: () => Promise<void>; onOpenMeeting: () => void; onOpenCall: () => void; onOpenTask: () => void; onOpenNote: () => void; onAccountInformationExpandedChange: (expanded: boolean) => void }) {
@@ -1585,7 +1682,35 @@ const activityDetailLink = (event: CompanyActivityEvent) => {
   return null;
 };
 
-function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setType }: { company: CompanyRecord | null; calls: CompanyCall[]; onOpenCall: () => void; onPhoneCall: () => void; type: string; setType: (value: string) => void }) {
+const taskTypeLabels: Record<string, string> = { TODO: "To-do", TASK: "To-do", CALL: "Call", EMAIL: "Email" };
+const taskTypeLabel = (value?: string | null) => taskTypeLabels[String(value ?? "").toUpperCase()] ?? (value || "To-do");
+
+/**
+ * Follow-ups chosen as a Call or an Email are tasks, so they would otherwise
+ * only appear under Tasks. This strip puts the open ones at the top of the
+ * Calls and Emails tabs, where the person who scheduled them looks for them.
+ */
+function ScheduledFollowUps({ tasks, kind, onEditTask }: { tasks: CompanyTask[]; kind: "CALL" | "EMAIL"; onEditTask?: (task: CompanyTask) => void }) {
+  const open = tasks
+    .filter((task) => String(task.taskType ?? "").toUpperCase() === kind && !task.doneAt && (task.status ?? "TODO") !== "COMPLETED")
+    .sort((a, b) => new Date(a.dueAt ?? 0).getTime() - new Date(b.dueAt ?? 0).getTime());
+  if (!open.length) return null;
+  return <div className="mb-4 rounded-lg border border-[#cbd6e2] bg-white p-4">
+    <p className="text-xs font-bold uppercase tracking-wide text-[#516f90]">Scheduled {kind === "CALL" ? "calls" : "emails"} ({open.length})</p>
+    <ul className="mt-3 space-y-2">{open.map((task) => {
+      const overdue = task.dueAt ? new Date(task.dueAt).getTime() < Date.now() : false;
+      return <li key={task.id}>
+        <button type="button" className="flex w-full flex-wrap items-center gap-2 rounded-md border border-[#e7edf3] px-3 py-2 text-left text-sm transition hover:border-[#8da4b8]" onClick={() => onEditTask?.(task)}>
+          <span className="font-semibold text-[#213343]">{task.title}</span>
+          <span className={`rounded px-2 py-0.5 text-xs font-semibold ${overdue ? "bg-[#fdeced] text-[#b02a37]" : "bg-[#eef3f8] text-[#516f90]"}`}>{task.dueAt ? new Date(task.dueAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "No due date"}</span>
+          <span className="rounded bg-[#eef3f8] px-2 py-0.5 text-xs text-[#516f90]">{task.assignee?.name || "Unassigned"}</span>
+        </button>
+      </li>;
+    })}</ul>
+  </div>;
+}
+
+function CallsActivityView({ company, calls, tasks, onOpenCall, onPhoneCall, onEditTask, type, setType }: { company: CompanyRecord | null; calls: CompanyCall[]; tasks: CompanyTask[]; onOpenCall: () => void; onPhoneCall: () => void; onEditTask: (task: CompanyTask) => void; type: string; setType: (value: string) => void }) {
   const [search, setSearch] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState("all");
   const [directionFilter, setDirectionFilter] = useState("all");
@@ -1614,6 +1739,7 @@ function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setT
   return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
     <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
     <div className="rounded-b-xl bg-[#f5f6f7] p-6">
+      <ScheduledFollowUps tasks={tasks} kind="CALL" onEditTask={onEditTask} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex h-10 w-64 items-center gap-2 rounded-full border border-[#9fb3c8] bg-white px-4">
           <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
@@ -1680,9 +1806,9 @@ function CallsActivityView({ company, calls, onOpenCall, onPhoneCall, type, setT
   </section>;
 }
 
-type MergedNote = { id: string; kind: "Note" | "Call" | "Task"; title: string; body: string; date: string; meta: string };
+type MergedNote = { id: string; kind: "Note" | "Call" | "Task"; title: string; body: string; date: string; meta: string; sourceId?: string };
 
-function NotesActivityView({ company, notes, calls, tasks, onOpenNote, type, setType }: { company: CompanyRecord | null; notes: CompanyNote[]; calls: CompanyCall[]; tasks: CompanyTask[]; onOpenNote: () => void; type: string; setType: (value: string) => void }) {
+function NotesActivityView({ company, notes, calls, tasks, onOpenNote, onEditNote, type, setType }: { company: CompanyRecord | null; notes: CompanyNote[]; calls: CompanyCall[]; tasks: CompanyTask[]; onOpenNote: () => void; onEditNote: (note: CompanyNote) => void; type: string; setType: (value: string) => void }) {
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -1698,9 +1824,13 @@ function NotesActivityView({ company, notes, calls, tasks, onOpenNote, type, set
     return () => document.removeEventListener("mousedown", closeOnOutsideClick);
   }, [filtersOpen]);
   const merged: MergedNote[] = [
-    ...notes.map((note) => ({ id: `note-${note.id}`, kind: "Note" as const, title: note.title || "Note", body: note.body, date: note.createdAt, meta: "Note" })),
+    ...notes.map((note) => {
+      const followUpTask = note.followUpTasks?.[0];
+      const due = followUpTask?.dueAt ? new Date(followUpTask.dueAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+      return { id: `note-${note.id}`, sourceId: note.id, kind: "Note" as const, title: note.title || "Note", body: note.body, date: note.createdAt, meta: followUpTask ? `Note \u00b7 Follow-up ${taskTypeLabel(followUpTask.taskType)}${due ? ` due ${due}` : ""}` : "Note" };
+    }),
     ...calls.filter((call) => plainText(call.notes ?? "")).map((call) => ({ id: `call-${call.id}`, kind: "Call" as const, title: call.contact ? `Call with ${call.contact.firstName} ${call.contact.lastName ?? ""}`.trim() : `Call with ${company?.name ?? "this account"}`, body: call.notes ?? "", date: call.activityAt, meta: "Call note" })),
-    ...tasks.filter((task) => plainText(task.notes ?? "")).map((task) => ({ id: `task-${task.id}`, kind: "Task" as const, title: task.title, body: task.notes ?? "", date: task.dueAt ?? new Date(0).toISOString(), meta: "Task note" })),
+    ...tasks.filter((task) => plainText(task.notes ?? "") && !/^Follow-up for (note|call|email):/.test(plainText(task.notes ?? ""))).map((task) => ({ id: `task-${task.id}`, kind: "Task" as const, title: task.title, body: task.notes ?? "", date: task.dueAt ?? new Date(0).toISOString(), meta: "Task note" })),
   ].sort((left, right) => new Date(right.date).getTime() - new Date(left.date).getTime());
   const term = search.trim().toLowerCase();
   const visible = merged.filter((item) => {
@@ -1747,8 +1877,10 @@ function NotesActivityView({ company, notes, calls, tasks, onOpenNote, type, set
       {merged.length ? <p className="mt-4 text-sm text-[#516f90]">Showing {visible.length} of {merged.length} {merged.length === 1 ? "note" : "notes"}</p> : null}
       {visible.length ? <div className="mt-3 space-y-3">{visible.map((item) => {
         const collapsedCard = isCollapsed(item.id);
-        return <article className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm" key={item.id}>
-          <button type="button" className="flex w-full items-start gap-3 p-4 text-left" onClick={() => toggleOne(item.id)} aria-expanded={!collapsedCard}>
+        const editable = item.kind === "Note" ? notes.find((entry) => entry.id === item.sourceId) : undefined;
+        const openEditor = () => { if (editable) onEditNote(editable); };
+        return <article className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm" key={item.id} onDoubleClick={openEditor}>
+          <button type="button" className={`flex w-full items-start gap-3 p-4 text-left ${editable ? "cursor-pointer" : ""}`} title={editable ? "Double-click to edit this note" : undefined} onClick={() => toggleOne(item.id)} aria-expanded={!collapsedCard}>
             <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${kindTone(item.kind)}`}><MessageSquarePlus className="h-4 w-4" /></span>
             <span className="min-w-0 flex-1">
               <span className="block font-bold text-[#213343]">{item.title}</span>
@@ -1761,6 +1893,7 @@ function NotesActivityView({ company, notes, calls, tasks, onOpenNote, type, set
           </button>
           {!collapsedCard ? <div className="border-t border-[#e7edf3] px-4 py-3">
             {plainText(item.body) ? <div className="prose prose-sm mt-2 max-w-none break-words text-sm text-[#213343]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(item.body) }} /> : <p className="mt-2 text-sm italic text-[#8293a6]">No note content was recorded.</p>}
+            {editable ? <div className="mt-3 flex items-center gap-3"><button type="button" className="rounded-md border border-[#cbd6e2] px-3 py-1.5 text-xs font-semibold text-[#213343] hover:border-[#006b70]" onClick={openEditor}>Edit note</button><span className="text-xs text-[#8293a6]">Or double-click the note to edit it.</span></div> : null}
           </div> : null}
         </article>;
       })}</div> : <div className="py-14 text-center">
@@ -1777,7 +1910,7 @@ function threadKey(subject: string) {
   return subject.replace(/^(\s*(re|fwd|fw)\s*:\s*)+/i, "").trim().toLowerCase();
 }
 
-function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type, setType }: { company: CompanyRecord | null; emails: CompanyEmail[]; onOpenEmail: () => void; onComposeEmail: () => void; type: string; setType: (value: string) => void }) {
+function EmailsActivityView({ company, emails, tasks, onOpenEmail, onComposeEmail, onEditTask, type, setType }: { company: CompanyRecord | null; emails: CompanyEmail[]; tasks: CompanyTask[]; onOpenEmail: () => void; onComposeEmail: () => void; onEditTask: (task: CompanyTask) => void; type: string; setType: (value: string) => void }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [directionFilter, setDirectionFilter] = useState("all");
@@ -1828,6 +1961,7 @@ function EmailsActivityView({ company, emails, onOpenEmail, onComposeEmail, type
   return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm">
     <div className="border-b border-[#dbe4ed] p-4"><h2 className="text-xl font-bold text-[#213343]">All activity</h2><div className="mt-4"><ActivityCategoryBar type={type} setType={setType} /></div></div>
     <div className="rounded-b-xl bg-[#f5f6f7] p-6">
+      <ScheduledFollowUps tasks={tasks} kind="EMAIL" onEditTask={onEditTask} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex h-10 w-64 items-center gap-2 rounded-full border border-[#9fb3c8] bg-white px-4">
           <Search className="h-4 w-4 shrink-0 text-[#516f90]" />
@@ -1914,7 +2048,7 @@ function ActivityCategoryBar({ type, setType }: { type: string; setType: (value:
   return <div className="flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">{tabs.map(([label, value]) => <button className={`shrink-0 border-b-4 px-1 pb-3 pt-2 ${type === value ? "border-[#ff5c35] text-[#213343]" : "border-transparent"}`} key={value} type="button" onClick={() => setType(value)}>{label}</button>)}</div>;
 }
 
-function ActivityWorkspace({ initialType, company, meetings, calls, emails, notes, tasks, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onOpenNote, onCreateTask, onEditTask, onTaskChange }: { initialType: string; company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onOpenNote: () => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
+function ActivityWorkspace({ initialType, company, meetings, calls, emails, notes, tasks, onOpenCall, onPhoneCall, onOpenEmail, onComposeEmail, onOpenMeeting, onOpenNote, onEditNote, onCreateTask, onEditTask, onTaskChange }: { initialType: string; company: CompanyRecord | null; meetings: Meeting[]; calls: CompanyCall[]; emails: CompanyEmail[]; notes: CompanyNote[]; tasks: CompanyTask[]; loading: boolean; error: string; onOpenCall: () => void; onPhoneCall: () => void; onOpenEmail: () => void; onComposeEmail: () => void; onOpenMeeting: () => void; onOpenNote: () => void; onEditNote: (note: CompanyNote) => void; onCreateTask: () => void; onEditTask: (task: CompanyTask) => void; onTaskChange: () => Promise<void> }) {
   const [events, setEvents] = useState<CompanyActivityEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -1940,10 +2074,10 @@ function ActivityWorkspace({ initialType, company, meetings, calls, emails, note
   };
   useEffect(() => { setCursor(null); void loadEvents(true); }, [company?.id, type, source]);
   useEffect(() => { if (!company) return; const timer = window.setInterval(() => void loadEvents(true), 30000); return () => window.clearInterval(timer); }, [company?.id, type, source, search, cursor]);
-  if (type === "EMAIL") return <EmailsActivityView company={company} emails={emails} onOpenEmail={onOpenEmail} onComposeEmail={onComposeEmail} type={type} setType={setType} />;
-  if (type === "CALL") return <CallsActivityView company={company} calls={calls} onOpenCall={onOpenCall} onPhoneCall={onPhoneCall} type={type} setType={setType} />;
+  if (type === "EMAIL") return <EmailsActivityView company={company} emails={emails} tasks={tasks} onOpenEmail={onOpenEmail} onComposeEmail={onComposeEmail} onEditTask={onEditTask} type={type} setType={setType} />;
+  if (type === "CALL") return <CallsActivityView company={company} calls={calls} tasks={tasks} onOpenCall={onOpenCall} onPhoneCall={onPhoneCall} onEditTask={onEditTask} type={type} setType={setType} />;
   if (type === "TASK") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="px-4"><TaskActivityList company={company} tasks={tasks} onCreateTask={onCreateTask} onEditTask={onEditTask} onTaskChange={onTaskChange} /></div></section>;
-  if (type === "NOTE") return <NotesActivityView company={company} notes={notes} calls={calls} tasks={tasks} onOpenNote={onOpenNote} type={type} setType={setType} />;
+  if (type === "NOTE") return <NotesActivityView company={company} notes={notes} calls={calls} tasks={tasks} onOpenNote={onOpenNote} onEditNote={onEditNote} type={type} setType={setType} />;
   if (type === "MEETING") return <section className="rounded-xl border border-[#dbe4ed] bg-white shadow-sm"><div className="border-b border-[#dbe4ed] p-4"><h2 className="mb-3 text-xl font-bold text-[#213343]">All activity</h2><ActivityCategoryBar type={type} setType={setType} /></div><div className="p-4"><div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-bold text-[#213343]">Meetings</h3><div className="flex items-center gap-3"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{meetings.length}</span><button className="rounded-md bg-[#ff5c35] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={onOpenMeeting}>Add meeting</button></div></div>{meetings.length ? <div className="space-y-3">{meetings.map((meeting) => <TimelineCard key={meeting.id} title={meeting.name} date={new Date(meeting.activityAt).toLocaleString()} body={[meeting.type, meeting.location].filter(Boolean).join(" · ") || "Account meeting"} outcome={meeting.outcome} />)}</div> : <p className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No meetings linked to this company yet.</p>}</div></section>;
   const format = activityValue;
   const labels = activitySourceLabels;
@@ -2062,7 +2196,7 @@ function TaskActivityListLegacyOptimistic({ company, tasks, onCreateTask, onEdit
   const [savingId, setSavingId] = useState("");
   const toggle = async (task: CompanyTask) => { setSavingId(task.id); try { const response = await fetch(`${API_URL}/tasks/${task.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ doneAt: task.doneAt ? null : new Date().toISOString() }) }); if (!response.ok) throw new Error("Unable to update task"); await onTaskChange(); } finally { setSavingId(""); } };
   const priorityStyle = (priority?: string | null) => ({ LOW: "bg-[#2563eb] text-white", MEDIUM: "bg-[#d97706] text-white", HIGH: "bg-[#ea580c] text-white", URGENT: "bg-[#dc2626] text-white" }[priority || ""] || "bg-[#64748b] text-white");
-  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div><div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${task.doneAt ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={Boolean(task.doneAt)} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${task.doneAt ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${task.doneAt ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
+  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div><div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${task.doneAt ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={Boolean(task.doneAt)} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${task.doneAt ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${task.doneAt ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{taskTypeLabel(task.taskType)}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
 }
 
 const taskStatuses = [{ value: "TODO", label: "To Do", color: "#1683ff", bg: "#eaf3ff" }, { value: "IN_PROGRESS", label: "In Progress", color: "#16834f", bg: "#eaf8f0" }, { value: "WAITING", label: "Waiting", color: "#a06400", bg: "#fff5df" }, { value: "COMPLETED", label: "Completed", color: "#007d68", bg: "#e5f8f2" }] as const;
@@ -2097,7 +2231,7 @@ function TaskActivityList({ company, tasks, onCreateTask, onEditTask, onTaskChan
   };
   const toggle = async (task: CompanyTask) => { await updateStatus(task, statusOf(task) === "COMPLETED" ? "TODO" : "COMPLETED"); };
   const priorityStyle = (priority?: string | null) => ({ LOW: "bg-[#2563eb] text-white", MEDIUM: "bg-[#d97706] text-white", HIGH: "bg-[#ea580c] text-white", URGENT: "bg-[#dc2626] text-white" }[priority || ""] || "bg-[#64748b] text-white");
-  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div>{statusError ? <p className="mt-3 rounded-md border border-[#f5c2c7] bg-[#fdeced] px-3 py-2 text-xs font-semibold text-[#b02a37]" role="alert">{statusError}</p> : null}<div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => { const isDone = statusOf(task) === "COMPLETED"; return <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${isDone ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button,select")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={isDone} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${isDone ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${isDone ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><StatusDropdown value={statusOf(task)} disabled={savingId === task.id} onChange={(value) => void updateStatus(task, value)} /><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.taskType || "To-do"}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>; }) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
+  return <section className="mt-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-medium text-[#343a40]">Tasks</h3><div className="flex items-center gap-2"><span className="rounded-full bg-[#e8eef4] px-3 py-1 text-xs font-semibold text-[#516f90]">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span><button className="rounded-md bg-[#006b70] px-3 py-2 text-xs font-semibold text-white" type="button" onClick={onCreateTask}>+ Create task</button></div></div>{statusError ? <p className="mt-3 rounded-md border border-[#f5c2c7] bg-[#fdeced] px-3 py-2 text-xs font-semibold text-[#b02a37]" role="alert">{statusError}</p> : null}<div className="mt-4 space-y-2">{tasks.length ? tasks.map((task) => { const isDone = statusOf(task) === "COMPLETED"; return <article className={`flex cursor-pointer items-start gap-3 rounded-lg border border-[#dbe4ed] bg-white p-3 shadow-sm transition hover:border-[#8da4b8] ${isDone ? "opacity-60" : ""}`} key={task.id} onClick={(event) => { if ((event.target as HTMLElement).closest("input,button,select")) return; onEditTask(task); }}><input className="mt-1 h-4 w-4 accent-[#006b70]" type="checkbox" checked={isDone} disabled={savingId === task.id} onChange={() => void toggle(task)} aria-label={`Mark ${task.title} ${isDone ? "incomplete" : "complete"}`} /><div className="min-w-0 flex-1"><p className={`font-semibold text-[#213343] ${isDone ? "line-through" : ""}`}>{task.title}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#516f90]"><StatusDropdown value={statusOf(task)} disabled={savingId === task.id} onChange={(value) => void updateStatus(task, value)} /><span className="rounded bg-[#eef3f8] px-2 py-1">{task.dueAt ? new Date(task.dueAt).toLocaleString() : "No due date"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{taskTypeLabel(task.taskType)}</span><span className={`rounded px-2 py-1 font-bold ${priorityStyle(task.priority)}`}>Priority: {task.priority || "None"}</span><span className="rounded bg-[#eef3f8] px-2 py-1">{task.assignee?.name || "Unassigned"}</span></div>{task.notes ? <div className="prose prose-xs mt-2 line-clamp-3 max-w-none text-xs text-[#8293a6]" dangerouslySetInnerHTML={{ __html: sanitizeTaskNotes(task.notes) }} /> : null}</div></article>; }) : <div className="rounded-lg border border-dashed border-[#cbd6e2] p-5 text-sm text-[#516f90]">No tasks linked to this company yet.</div>}</div></section>;
 }
 
 function plainText(value: string) {

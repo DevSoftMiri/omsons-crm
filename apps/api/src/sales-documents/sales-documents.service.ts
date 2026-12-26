@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
 import { MailSendService } from "../mail/mail-send.service";
-import { AccessUser, canAccessOwner, visibleOwnerIds } from "../common/access-scope";
+import { AccessUser, canAccessOwner, canViewCompany, visibleOwnerIds } from "../common/access-scope";
 import type { OutgoingAttachment } from "../mail/mail.types";
 import {
   amountInWords,
@@ -149,7 +149,7 @@ export class SalesDocumentsService {
       select: { id: true, name: true, ownerId: true, createdById: true },
     });
     if (!company) throw new NotFoundException("Account not found");
-    if (!canAccessOwner(user, company.ownerId) && company.createdById !== user.sub)
+    if (!canViewCompany(user, company))
       throw new NotFoundException("Account not found");
     return company;
   }

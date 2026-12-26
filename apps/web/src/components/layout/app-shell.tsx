@@ -25,6 +25,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { createHeaders, createIdempotencyKey } from "@/lib/idempotency";
+import { FollowUpsPanel } from "./follow-ups-panel";
 
 const SNOOZE_PRESETS = [
   ["15 min", 15],
@@ -473,7 +474,7 @@ export function AppShell({
                 </div>
               ) : null}
             </div>
-            {[Phone, Store, CheckSquare].map((Icon, index) => (
+            {[Phone, Store].map((Icon, index) => (
               <button
                 className="relative hidden rounded-md p-1.5 text-white/90 hover:bg-white/10 sm:block"
                 key={index}
@@ -482,6 +483,7 @@ export function AppShell({
                 <Icon className="h-4 w-4" />
               </button>
             ))}
+            <FollowUpsPanel apiUrl={apiUrl} />
             <Link
               className="relative hidden rounded-md p-1.5 text-white/90 hover:bg-white/10 sm:block"
               href="/settings/email"

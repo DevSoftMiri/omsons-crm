@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { AccessUser, visibleOwnerIds } from "../common/access-scope";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
+import { buildFollowUpTask, FollowUpInput } from "../common/follow-up";
 
 const include = { contact: { select: { id: true, firstName: true, lastName: true, email: true } }, actor: { select: { id: true, name: true } }, company: { select: { id: true, name: true } } };
 const outcomes = ["Connected", "Left live message", "Left voicemail", "Meeting booked", "No answer", "Wrong number"];
@@ -31,8 +32,11 @@ export class CallsService {
     const notes = typeof body.notes === "string" ? body.notes.trim() : null;
     const call = await this.prisma.$transaction(async (tx) => {
       const created = await tx.call.create({ data: { companyId, contactId, actorId: user.sub, outcome, direction, activityAt, notes }, include });
-      const followUp = body.followUp as { enabled?: boolean; title?: string; dueAt?: string; assigneeId?: string } | undefined;
-      if (followUp?.enabled && followUp.dueAt) await tx.task.create({ data: { title: followUp.title || "Follow up call", companyId, contactId, assigneeId: followUp.assigneeId || user.sub, dueAt: new Date(followUp.dueAt), notes: `Follow-up for call: ${created.id}` } });
+      const followUpData = buildFollowUpTask(body.followUp as FollowUpInput | undefined, {
+        companyId, contactId, userId: user.sub, defaultType: "CALL",
+        defaultTitle: "Follow up call", notes: `Follow-up for call: ${created.id}`
+      });
+      if (followUpData) await tx.task.create({ data: followUpData as any });
       return created;
     });
     await this.activity.record(this.prisma, { companyId, actorId: user.sub, actorLabel: user.email ?? user.sub, eventType: "CALL", action: "created", sourceType: "CALL", sourceId: call.id, sourceLabel: contactId ? `${call.contact?.firstName} ${call.contact?.lastName ?? ""}` : "Company call", afterValues: { contactId, outcome, direction, activityAt, notes }, dedupeKey: `call:${call.id}:created` });

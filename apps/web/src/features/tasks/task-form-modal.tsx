@@ -22,6 +22,8 @@ export type SharedTask = {
   createdAt?: string | null;
   createdById?: string | null;
   createdBy?: { id: string; name: string; designation?: string | null } | null;
+  /** Set by the API when this task was scheduled as a follow-up. */
+  origin?: "NOTE" | "CALL" | "EMAIL" | null;
 };
 export type TaskFormOption = {
   id: string;

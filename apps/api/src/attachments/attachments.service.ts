@@ -9,7 +9,7 @@ import { JwtService } from "@nestjs/jwt";
 import { extname } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
-import { canAccessOwner, type AccessUser } from "../common/access-scope";
+import { canViewCompany, type AccessUser } from "../common/access-scope";
 import { AttachmentStorageService } from "./attachment-storage.service";
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -50,7 +50,7 @@ export class AttachmentsService {
       where: { id: companyId },
       select: { id: true, name: true, ownerId: true, createdById: true },
     });
-    if (!company || (!canAccessOwner(user, company.ownerId) && company.createdById !== user.sub)) {
+    if (!company || !canViewCompany(user, company)) {
       throw new NotFoundException("Company not found");
     }
     return company;

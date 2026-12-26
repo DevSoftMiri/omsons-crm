@@ -51,6 +51,16 @@ const columns: Array<{
     tint: "#f0faf6",
   },
 ];
+const typeFilterOptions: FilterOption[] = [
+  { value: "all", label: "All types" },
+  { value: "FOLLOW_UP", label: "Follow-ups only" },
+  { value: "CALL", label: "Calls" },
+  { value: "EMAIL", label: "Emails" },
+  { value: "TODO", label: "To-dos" },
+];
+const taskTypeLabels: Record<string, string> = { TODO: "To-do", TASK: "To-do", CALL: "Call", EMAIL: "Email" };
+const taskTypeLabel = (value?: string | null) =>
+  taskTypeLabels[String(value ?? "").toUpperCase()] ?? (value || "To-do");
 const statusOf = (task: SharedTask): Status =>
   task.status || (task.doneAt ? "COMPLETED" : "TODO");
 const unwrap = (value: unknown): unknown[] =>
@@ -97,6 +107,7 @@ export function TasksPage() {
   const [companyFilter, setCompanyFilter] = useState("all");
   const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [modalTask, setModalTask] = useState<SharedTask | null | undefined>(
     undefined,
   );
@@ -153,7 +164,11 @@ export function TasksPage() {
         (assigneeFilter === "all" ||
           task.assignee?.id === assigneeFilter ||
           task.assigneeId === assigneeFilter) &&
-        (priorityFilter === "all" || task.priority === priorityFilter)
+        (priorityFilter === "all" || task.priority === priorityFilter) &&
+        (typeFilter === "all" ||
+          (typeFilter === "FOLLOW_UP"
+            ? Boolean(task.origin)
+            : String(task.taskType ?? "TODO").toUpperCase() === typeFilter))
       );
     });
   }, [
@@ -163,6 +178,7 @@ export function TasksPage() {
     companyFilter,
     assigneeFilter,
     priorityFilter,
+    typeFilter,
   ]);
   const updateStatus = async (task: SharedTask, status: Status) => {
     const previous = tasks;
@@ -280,6 +296,19 @@ export function TasksPage() {
               ...["LOW", "MEDIUM", "HIGH", "URGENT"].map((value) => ({ value, label: value })),
             ].find((option) => option.value === priorityFilter) ?? null}
             onChange={(selected) => setPriorityFilter(selected?.value ?? "all")}
+          />
+          <Select<FilterOption, false>
+            className="w-[165px] shrink-0"
+            classNamePrefix="task-filter"
+            isClearable={false}
+            openMenuOnFocus={false}
+            menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+            menuPosition="fixed"
+            styles={filterSelectStyles}
+            placeholder="All types"
+            options={typeFilterOptions}
+            value={typeFilterOptions.find((option) => option.value === typeFilter) ?? null}
+            onChange={(selected) => setTypeFilter(selected?.value ?? "all")}
           />
           <Select<FilterOption, false>
             className="w-[190px] shrink-0"
@@ -514,8 +543,13 @@ function Board({
                         <div className="mt-2 flex flex-wrap gap-1">
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#eef3f8] px-2 py-0.5 text-[11px] font-semibold text-[#526579]">
                             <Tag className="h-3 w-3" />
-                            {task.taskType || "To-do"}
+                            {taskTypeLabel(task.taskType)}
                           </span>
+                          {task.origin ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#eef6f6] px-2 py-0.5 text-[11px] font-bold text-[#007a8a]">
+                              Follow-up from {task.origin.toLowerCase()}
+                            </span>
+                          ) : null}
                           {task.priority ? (
                             <span
                               className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${task.priority === "URGENT" || task.priority === "HIGH" ? "bg-[#fff0f0] text-[#c52b3d]" : "bg-[#fff7df] text-[#a56600]"}`}
@@ -577,6 +611,7 @@ function Table({
           <tr>
             {[
               "Task",
+              "Type",
               "Account",
               "Assigned to",
               "Due date",
@@ -593,6 +628,16 @@ function Table({
           {tasks.map((task) => (
             <tr className="border-t" key={task.id}>
               <td className="px-4 py-3 font-semibold">{task.title}</td>
+              <td className="px-4 py-3">
+                <span className="rounded-full bg-[#eef3f8] px-2 py-0.5 text-xs font-semibold text-[#526579]">
+                  {taskTypeLabel(task.taskType)}
+                </span>
+                {task.origin ? (
+                  <span className="ml-1 rounded-full bg-[#eef6f6] px-2 py-0.5 text-xs font-bold text-[#007a8a]">
+                    Follow-up
+                  </span>
+                ) : null}
+              </td>
               <td className="px-4 py-3">{task.company?.name || "—"}</td>
               <td className="px-4 py-3">
                 {task.assignee?.name || "Unassigned"}
