@@ -716,7 +716,7 @@ function OwnerPicker({ value, options, onChange, placeholder = "Select an owner"
       <ul className="max-h-52 overflow-y-auto py-1" role="listbox">
         {matches.length ? matches.map((option) => <li key={option.id} role="option" aria-selected={option.id === value}>
           <button type="button" className={`block w-full px-3 py-2 text-left text-sm font-normal ${option.id === value ? "bg-[#eef6f6] font-semibold text-[#006b70]" : "text-[#213343] hover:bg-[#f7f9fb]"}`} onClick={() => choose(option.id)}>{option.name}</button>
-        </li>) : <li className="px-3 py-3 text-sm text-[#8293a6]">No people match "{query.trim()}".</li>}
+        </li>) : <li className="px-3 py-3 text-sm text-[#8293a6]">No people match &quot;{query.trim()}&quot;.</li>}
       </ul>
     </div> : null}
   </div>;
