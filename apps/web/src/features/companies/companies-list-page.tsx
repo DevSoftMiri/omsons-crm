@@ -25,7 +25,6 @@ import {
   Settings,
   Trash2,
   Table2,
-  Upload,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -479,6 +478,9 @@ export function CompaniesListPage() {
   const { user } = useAuth();
   const userId = user?.id;
   const [accountScope, setAccountScope] = useState<'all' | 'mine'>('all');
+  const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [pageInfo, setPageInfo] = useState({ total: 0, totalPages: 1 });
   const activeAccountScope = useRef(accountScope);
   activeAccountScope.current = accountScope;
   const loadSequence = useRef(0);
@@ -591,8 +593,8 @@ export function CompaniesListPage() {
           search,
           scope: accountScope,
           archived: String(showArchived),
-          page: '1',
-          limit: '25',
+          page: String(page),
+          limit: String(rowsPerPage),
         });
         if (filterGroup.children.length)
           params.set('filters', JSON.stringify(filterGroup));
@@ -616,6 +618,14 @@ export function CompaniesListPage() {
         )
           return;
         setCompanies(uniqueCompanies);
+        setPageInfo(
+          Array.isArray(payload)
+            ? { total: uniqueCompanies.length, totalPages: 1 }
+            : {
+                total: payload.total ?? uniqueCompanies.length,
+                totalPages: Math.max(payload.totalPages ?? 1, 1),
+              },
+        );
         setLoadedScope(`${userId}:${accountScope}`);
       } catch {
         if (
@@ -638,8 +648,16 @@ export function CompaniesListPage() {
           setLoading(false);
       }
     },
-    [userId, search, accountScope, showArchived, filterGroup],
+    [userId, search, accountScope, showArchived, filterGroup, page, rowsPerPage],
   );
+  // Narrowing the result set has to start again from the first page, or the
+  // table can land on a page that no longer exists and look empty.
+  useEffect(() => {
+    setPage(1);
+  }, [search, accountScope, showArchived, filterGroup, rowsPerPage]);
+  useEffect(() => {
+    if (page > pageInfo.totalPages) setPage(pageInfo.totalPages);
+  }, [page, pageInfo.totalPages]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(
@@ -1232,6 +1250,13 @@ export function CompaniesListPage() {
         ) : viewMode === 'table' ? (
           <CompaniesTable
             companies={visibleCompanies}
+            page={page}
+            rowsPerPage={rowsPerPage}
+            totalCompanies={pageInfo.total}
+            totalPages={pageInfo.totalPages}
+            onPageChange={setPage}
+            onRowsPerPageChange={setRowsPerPage}
+            onExport={exportView}
             onEdit={(company) => {
               setEditingCompany(company);
               setShowCompanyForm(true);
@@ -2119,6 +2144,13 @@ function FilterButton({
 
 function CompaniesTable({
   companies,
+  page,
+  rowsPerPage,
+  totalCompanies,
+  totalPages,
+  onPageChange,
+  onRowsPerPageChange,
+  onExport,
   onEdit,
   onAdd,
   onRefresh,
@@ -2134,6 +2166,13 @@ function CompaniesTable({
   setActivityEnd,
 }: {
   companies: Company[];
+  page: number;
+  rowsPerPage: number;
+  totalCompanies: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+  onRowsPerPageChange: (rows: number) => void;
+  onExport: () => void;
   onEdit: (company: Company) => void;
   onAdd: () => void;
   onRefresh: () => Promise<void>;
@@ -2456,30 +2495,62 @@ function CompaniesTable({
       </table>
       <div className="flex flex-col gap-4 border-t border-[#dbe4ed] px-6 py-4 md:flex-row md:items-center md:justify-between">
         <span className="inline-flex w-max rounded-full bg-[#f2f5f8] px-6 py-3 text-sm font-bold">
-          {companies.length} {companies.length === 1 ? 'company' : 'companies'}
+          {totalCompanies} {totalCompanies === 1 ? 'company' : 'companies'}
+          {totalPages > 1 ? (
+            <span className="ml-2 font-semibold text-[#516f90]">
+              (showing {companies.length} on this page)
+            </span>
+          ) : null}
         </span>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span>Rows per page:</span>
-          <button className="inline-flex items-center gap-2 font-semibold">
-            25 <ChevronDown className="h-4 w-4" />
-          </button>
+          <label className="flex items-center gap-2">
+            <span>Rows per page:</span>
+            <select
+              className="rounded-md border border-[#dbe4ed] bg-white px-2 py-2 font-semibold text-[#213343]"
+              value={rowsPerPage}
+              onChange={(event) => onRowsPerPageChange(Number(event.target.value))}
+            >
+              {[10, 25, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
           <span className="mx-2 h-8 w-px bg-[#dbe4ed]" />
-          <button className="rounded-full bg-[#f2f5f8] p-3 text-[#9fb3c8]">
+          <button
+            className="rounded-full bg-[#f2f5f8] p-3 text-[#213343] disabled:text-[#9fb3c8]"
+            type="button"
+            aria-label="Previous page"
+            disabled={page <= 1}
+            onClick={() => onPageChange(page - 1)}
+          >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="grid h-10 w-10 place-items-center rounded-full bg-[#f2f5f8] font-bold">
-            1
+          <span className="font-semibold text-[#516f90]">
+            Page{' '}
+            <span className="mx-1 inline-grid h-10 w-10 place-items-center rounded-full bg-[#f2f5f8] font-bold text-[#213343]">
+              {page}
+            </span>{' '}
+            of {totalPages}
           </span>
-          <button className="rounded-full bg-[#f2f5f8] p-3 text-[#9fb3c8]">
+          <button
+            className="rounded-full bg-[#f2f5f8] p-3 text-[#213343] disabled:text-[#9fb3c8]"
+            type="button"
+            aria-label="Next page"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(page + 1)}
+          >
             <ChevronRight className="h-4 w-4" />
           </button>
-          <button className="ml-2 inline-flex items-center gap-2 rounded-full border border-[#dbe4ed] px-5 py-3 font-bold">
+          <button
+            className="ml-2 inline-flex items-center gap-2 rounded-full border border-[#dbe4ed] px-5 py-3 font-bold hover:border-[#006b70]"
+            type="button"
+            onClick={onExport}
+            title="Download the accounts on this page as a CSV"
+          >
             <Download className="h-4 w-4" />
             Export
-          </button>
-          <button className="inline-flex items-center gap-2 rounded-full border border-[#dbe4ed] px-5 py-3 font-bold">
-            <Upload className="h-4 w-4" />
-            Clone
           </button>
         </div>
       </div>
