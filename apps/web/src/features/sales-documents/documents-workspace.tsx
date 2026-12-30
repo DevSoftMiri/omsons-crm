@@ -8,14 +8,9 @@ import { useCallback, useEffect, useState } from "react";
 import { FileText, Plus, RefreshCw } from "lucide-react";
 import { getDocument, listDocuments } from "./api";
 import { DocumentCreator } from "./document-creator";
-import { DocumentEditor, StatusPill } from "./document-editor";
+import { ApprovalPill, DocTypePill, DocumentEditor, StatusPill, TYPE_STYLES } from "./document-editor";
 import { currencySign, money, printDate, type DocType } from "./document-math";
 import type { SalesDocument } from "./types";
-
-const TYPE_LABEL: Record<string, string> = {
-  QUOTATION: "Export Quotation",
-  PROFORMA: "Proforma Invoice",
-};
 
 export function DocumentsWorkspace({ companyId }: { companyId: string }) {
   const [documents, setDocuments] = useState<SalesDocument[]>([]);
@@ -96,7 +91,7 @@ export function DocumentsWorkspace({ companyId }: { companyId: string }) {
             <RefreshCw className="h-4 w-4" /> Refresh
           </button>
           <button
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb]"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#ffd7c7] bg-[#fff1eb] px-3 py-2 text-sm font-semibold text-[#d6441c] transition-colors hover:bg-[#ffe6dc]"
             type="button"
             onClick={() => { setOpenId(null); setCreating("PROFORMA"); }}
           >
@@ -129,6 +124,7 @@ export function DocumentsWorkspace({ companyId }: { companyId: string }) {
                 <th className="px-4 py-3">Buyer</th>
                 <th className="px-4 py-3 text-right">Grand total</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Approval</th>
                 <th className="px-4 py-3">Last edited</th>
                 <th className="px-4 py-3">Last sent</th>
               </tr>
@@ -147,8 +143,19 @@ export function DocumentsWorkspace({ companyId }: { companyId: string }) {
                     key={document.id}
                     onClick={() => setOpenId(document.id)}
                   >
-                    <td className="px-4 py-3 font-semibold text-[#007a8a]">{document.docNumber}</td>
-                    <td className="px-4 py-3">{TYPE_LABEL[document.docType]}</td>
+                    <td
+                      className="border-l-[3px] px-4 py-3 font-semibold"
+                      style={{
+                        borderLeftColor: (TYPE_STYLES[document.docType] ?? TYPE_STYLES.QUOTATION)
+                          .accent,
+                        color: (TYPE_STYLES[document.docType] ?? TYPE_STYLES.QUOTATION).accent,
+                      }}
+                    >
+                      {document.docNumber}
+                    </td>
+                    <td className="px-4 py-3">
+                      <DocTypePill docType={document.docType} />
+                    </td>
                     <td className="px-4 py-3">{document.currentRevision?.revisionNo ?? 0}</td>
                     <td className="px-4 py-3">{document.currentRevision?.buyer?.companyName || "—"}</td>
                     <td className="px-4 py-3 text-right">
@@ -156,6 +163,9 @@ export function DocumentsWorkspace({ companyId }: { companyId: string }) {
                     </td>
                     <td className="px-4 py-3">
                       <StatusPill status={document.status} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <ApprovalPill status={document.approvalStatus ?? "DRAFT"} />
                     </td>
                     <td
                       className="px-4 py-3 text-xs text-[#516f90]"

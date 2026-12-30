@@ -248,11 +248,18 @@ export class SalesDocumentsService {
     });
   }
 
+  /**
+   * Turns a document down, or withdraws an approval already given — an admin who
+   * spots a mistake after signing must be able to pull it back, which also takes
+   * the signature off the printed page and shuts Send and Print again.
+   */
   async reject(id: string, body: Record<string, unknown>, user: AccessUser) {
     this.requireAdmin(user);
     const document = await this.document(id, user);
-    if (document.approvalStatus !== "PENDING_APPROVAL")
-      throw new BadRequestException("Only a pending document can be rejected");
+    if (!["PENDING_APPROVAL", "APPROVED"].includes(document.approvalStatus))
+      throw new BadRequestException(
+        "Only a document that is pending or already approved can be rejected",
+      );
     const comment = text(body.comment);
     if (!comment)
       throw new BadRequestException("A rejection comment is required");
@@ -679,6 +686,15 @@ export class SalesDocumentsService {
       throw new ConflictException(
         `Revision ${revision.revisionNo} has been sent and can no longer be edited. Create a new revision instead.`,
       );
+    // Approval is given to the words on the page, so the page cannot change
+    // underneath it. Older rows approved before this rule are covered too,
+    // because the check is on the document, not on the revision's lock.
+    if (["PENDING_APPROVAL", "APPROVED"].includes(document.approvalStatus))
+      throw new ConflictException(
+        document.approvalStatus === "APPROVED"
+          ? `Revision ${revision.revisionNo} is approved and can no longer be edited. Create a new revision instead.`
+          : `Revision ${revision.revisionNo} is with the admin for approval and cannot be edited.`,
+      );
 
     const fields = this.revisionFields(body, document.docType as DocType);
     if (document.docType === "PROFORMA" && fields.againstQuoteNo)
@@ -718,6 +734,14 @@ export class SalesDocumentsService {
     const document = await this.document(id, user);
     const source = document.revisions[0];
     if (!source) throw new NotFoundException("Revision not found");
+    if (document.approvalStatus === "PENDING_APPROVAL")
+      throw new BadRequestException(
+        "This document is waiting for admin approval. Wait for the decision before revising it.",
+      );
+
+    // Approval is granted to one revision, never to the document for good: the
+    // snapshot signed for the old revision must not travel onto the new one.
+    await this.storage.remove(document.approvalSignatureKey);
 
     await this.prisma.$transaction(async (tx) => {
       const {
@@ -750,7 +774,18 @@ export class SalesDocumentsService {
       });
       await tx.salesDocument.update({
         where: { id: document.id },
-        data: { currentRevisionId: revision.id, status: "REVISED" },
+        data: {
+          currentRevisionId: revision.id,
+          status: "REVISED",
+          // Every revision is approved on its own merits.
+          approvalStatus: "DRAFT",
+          approvalSubmittedAt: null,
+          approvalUpdatedAt: new Date(),
+          approverId: null,
+          approvalComment: null,
+          approvalSignatureKey: null,
+          approvalSignatureMime: null,
+        },
       });
     }, TX_OPTIONS);
 
@@ -760,7 +795,7 @@ export class SalesDocumentsService {
       updated,
       user,
       "revised",
-      `Revision ${revisionNo} opened for editing`,
+      `Revision ${revisionNo} opened for editing and needs approval again`,
       `revised:${revisionNo}`,
     );
     return updated;
@@ -897,6 +932,16 @@ export class SalesDocumentsService {
     const status = pickFrom(body.status, allowed, "Status");
     if (!status) throw new BadRequestException("A status is required");
     const document = await this.document(id, user);
+    // The buyer's answer is the second decision and comes after the admin's:
+    // nothing has gone out to be accepted or turned down until the document is
+    // approved. Cancelling or expiring an unapproved draft is still fine.
+    if (
+      ["ACCEPTED", "REJECTED"].includes(status) &&
+      document.approvalStatus !== "APPROVED"
+    )
+      throw new BadRequestException(
+        "This document must be approved by an admin before the buyer's answer is recorded",
+      );
     const updated = await this.prisma.salesDocument.update({
       where: { id: document.id },
       data: { status },
@@ -921,6 +966,10 @@ export class SalesDocumentsService {
     const document = await this.document(id, user);
     if (document.docType !== "QUOTATION")
       throw new BadRequestException("Only a quotation can be converted to a proforma invoice");
+    if (document.approvalStatus !== "APPROVED")
+      throw new BadRequestException(
+        "This quotation must be approved by an admin before a proforma invoice is raised from it",
+      );
     const source = document.currentRevision ?? document.revisions[0];
     if (!source) throw new NotFoundException("Revision not found");
 

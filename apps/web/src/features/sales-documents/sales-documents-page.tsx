@@ -9,13 +9,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, FileText, Plus, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Building2, FileText, Plus, RefreshCw, Search, X } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { useAuth } from "@/features/auth/auth-provider";
 import { CrmPageFrame } from "@/components/ui/crm-page-template";
 import { listAccounts, listDocuments, type AccountOption } from "./api";
 import { DocumentCreator } from "./document-creator";
-import { ApprovalPill, DocumentEditor, StatusPill } from "./document-editor";
+import { ApprovalPill, DocTypePill, DocumentEditor, StatusPill, TYPE_STYLES } from "./document-editor";
 import { currencySign, DOC_STATUSES, money, printDate, type DocType } from "./document-math";
 import type { SalesDocument } from "./types";
 
@@ -24,10 +25,36 @@ const TYPE_LABEL: Record<string, string> = {
   PROFORMA: "Proforma Invoice",
 };
 
-const TABS: Array<[string, string]> = [
-  ["", "All documents"],
-  ["QUOTATION", "Export quotations"],
-  ["PROFORMA", "Proforma invoices"],
+/**
+ * The tabs are a filter pair, not just a type: the two admin-only tabs are the
+ * review queue and everything already signed off, across both types.
+ */
+type Tab = {
+  key: string;
+  label: string;
+  docType: string;
+  approvalStatus: string;
+  adminOnly?: boolean;
+};
+
+const TABS: Tab[] = [
+  { key: "all", label: "All documents", docType: "", approvalStatus: "" },
+  { key: "QUOTATION", label: "Export quotations", docType: "QUOTATION", approvalStatus: "" },
+  { key: "PROFORMA", label: "Proforma invoices", docType: "PROFORMA", approvalStatus: "" },
+  {
+    key: "PENDING_APPROVAL",
+    label: "Pending approval",
+    docType: "",
+    approvalStatus: "PENDING_APPROVAL",
+    adminOnly: true,
+  },
+  {
+    key: "APPROVED",
+    label: "Approved",
+    docType: "",
+    approvalStatus: "APPROVED",
+    adminOnly: true,
+  },
 ];
 
 /** Picks the account a new document is raised against. */
@@ -125,6 +152,7 @@ function AccountPicker({
 }
 
 export function SalesDocumentsPage() {
+  const router = useRouter();
   const { user } = useAuth();
   const isAdmin = user?.roles?.some(
     (role) => role.trim().toLowerCase() === "admin",
@@ -135,6 +163,7 @@ export function SalesDocumentsPage() {
   const [status, setStatus] = useState("");
   const [approvalStatus, setApprovalStatus] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
+  const [approvedCount, setApprovedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -171,8 +200,12 @@ export function SalesDocumentsPage() {
   const loadPendingCount = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const payload = await listDocuments({ approvalStatus: "PENDING_APPROVAL" });
-      setPendingCount(payload.data.length);
+      const [pending, approvedDocs] = await Promise.all([
+        listDocuments({ approvalStatus: "PENDING_APPROVAL" }),
+        listDocuments({ approvalStatus: "APPROVED" }),
+      ]);
+      setPendingCount(pending.data.length);
+      setApprovedCount(approvedDocs.data.length);
     } catch {
       // A failed badge must never block the list itself.
     }
@@ -181,6 +214,12 @@ export function SalesDocumentsPage() {
   useEffect(() => {
     void loadPendingCount();
   }, [loadPendingCount, documents]);
+
+  // The tab is read back from the filters rather than held twice, so the
+  // approval drop-down and the tabs can never disagree.
+  const tab =
+    TABS.find((item) => item.docType === docType && item.approvalStatus === approvalStatus)?.key ??
+    "";
 
   const counts = useMemo(
     () => ({
@@ -246,14 +285,14 @@ export function SalesDocumentsPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <button
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#ffd7c7] bg-[#fff1eb] px-3 py-2 text-sm font-semibold text-[#d6441c] transition-colors hover:bg-[#ffe6dc]"
                 type="button"
                 onClick={() => setPicking("PROFORMA")}
               >
                 <Plus className="h-4 w-4" /> Proforma invoice
               </button>
               <button
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#005b5d]"
                 type="button"
                 onClick={() => setPicking("QUOTATION")}
               >
@@ -263,23 +302,53 @@ export function SalesDocumentsPage() {
           </div>
 
           <div className="mt-4 flex gap-6 overflow-x-auto border-b border-[#dbe4ed] text-sm font-semibold text-[#516f90]">
-            {TABS.map(([value, label]) => (
-              <button
-                className={`shrink-0 border-b-2 px-1 pb-3 pt-2 ${
-                  docType === value ? "border-[#ff5c35] text-[#ff5c35]" : "border-transparent hover:text-[#213343]"
-                }`}
-                key={value || "all"}
-                type="button"
-                onClick={() => setDocType(value)}
-              >
-                {label}
-                {value && !docType ? (
-                  <span className="ml-1.5 rounded-full bg-[#fff0e9] px-1.5 text-xs text-[#ff5c35]">
-                    {counts[value as "QUOTATION" | "PROFORMA"]}
-                  </span>
-                ) : null}
-              </button>
-            ))}
+            {TABS.filter((item) => !item.adminOnly || isAdmin).map((item) => {
+              const active = tab === item.key;
+              // Each tab wears its own colour: the type tabs take the type's,
+              // the review tabs amber for waiting and green for signed off.
+              const accent =
+                TYPE_STYLES[item.key]?.accent ??
+                (item.key === "PENDING_APPROVAL"
+                  ? "#b06000"
+                  : item.key === "APPROVED"
+                    ? "#027a48"
+                    : "#213343");
+              const badge =
+                item.key === "QUOTATION" || item.key === "PROFORMA"
+                  ? tab === "all"
+                    ? counts[item.key as "QUOTATION" | "PROFORMA"]
+                    : null
+                  : item.key === "PENDING_APPROVAL"
+                    ? pendingCount
+                    : item.key === "APPROVED"
+                      ? approvedCount
+                      : null;
+              return (
+                <button
+                  className="shrink-0 border-b-2 px-1 pb-3 pt-2"
+                  key={item.key}
+                  type="button"
+                  style={{
+                    borderColor: active ? accent : "transparent",
+                    color: active ? accent : undefined,
+                  }}
+                  onClick={() => {
+                    setDocType(item.docType);
+                    setApprovalStatus(item.approvalStatus);
+                  }}
+                >
+                  {item.label}
+                  {badge ? (
+                    <span
+                      className="ml-1.5 rounded-full px-1.5 text-xs"
+                      style={{ background: `${accent}1a`, color: accent }}
+                    >
+                      {badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -318,30 +387,6 @@ export function SalesDocumentsPage() {
               <option value="APPROVED">Approved</option>
               <option value="REJECTED">Rejected</option>
             </select>
-            {isAdmin ? (
-              <button
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-semibold ${
-                  approvalStatus === "PENDING_APPROVAL"
-                    ? "border-[#ff5c35] bg-[#fff0e9] text-[#ff5c35]"
-                    : "border-[#cbd6e2] hover:bg-[#f7f9fb]"
-                }`}
-                type="button"
-                title="Documents waiting for your approval"
-                onClick={() =>
-                  setApprovalStatus(
-                    approvalStatus === "PENDING_APPROVAL" ? "" : "PENDING_APPROVAL",
-                  )
-                }
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Review queue
-                {pendingCount ? (
-                  <span className="rounded-full bg-[#ff5c35] px-1.5 text-xs font-bold text-white">
-                    {pendingCount}
-                  </span>
-                ) : null}
-              </button>
-            ) : null}
             <button
               className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb]"
               type="button"
@@ -360,7 +405,7 @@ export function SalesDocumentsPage() {
           <p className="p-10 text-center text-sm text-[#516f90]">Loading documents…</p>
         ) : documents.length ? (
           <div className="overflow-x-auto px-2">
-            <table className="w-full min-w-[1120px] text-left text-sm">
+            <table className="w-full min-w-[1020px] text-left text-sm">
               <thead className="bg-[#f7f9fb] text-xs font-bold uppercase text-[#516f90]">
                 <tr>
                   <th className="px-4 py-3">Number</th>
@@ -371,7 +416,6 @@ export function SalesDocumentsPage() {
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Approval</th>
                   <th className="px-4 py-3">Created by</th>
-                  <th className="px-4 py-3">Owner</th>
                   <th className="px-4 py-3">Last edited</th>
                   <th className="px-4 py-3">Last sent</th>
                 </tr>
@@ -387,16 +431,36 @@ export function SalesDocumentsPage() {
                       ? document.currentRevision.updatedAt
                       : document.updatedAt;
                   return (
-                    <tr className="hover:bg-[#f7f9fb]" key={document.id}>
-                      <td className="px-4 py-3 font-semibold">
-                        <Link className="text-[#007a8a] hover:underline" href={`/sales-documents/${document.id}`}>
+                    // The whole row opens the document; the account link inside
+                    // still wins, because it stops the click from reaching here.
+                    <tr
+                      className="cursor-pointer hover:bg-[#f7f9fb]"
+                      key={document.id}
+                      onClick={() => router.push(`/sales-documents/${document.id}`)}
+                    >
+                      <td
+                        className="border-l-[3px] px-4 py-3 font-semibold"
+                        style={{
+                          borderLeftColor: (TYPE_STYLES[document.docType] ?? TYPE_STYLES.QUOTATION)
+                            .accent,
+                        }}
+                      >
+                        <span className={(TYPE_STYLES[document.docType] ?? TYPE_STYLES.QUOTATION).text}>
                           {document.docNumber}
-                        </Link>
+                        </span>
                       </td>
-                      {docType ? null : <td className="px-4 py-3">{TYPE_LABEL[document.docType]}</td>}
+                      {docType ? null : (
+                        <td className="px-4 py-3">
+                          <DocTypePill docType={document.docType} />
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         {document.company ? (
-                          <Link className="hover:underline" href={`/companies/${document.company.id}`}>
+                          <Link
+                            className="hover:underline"
+                            href={`/companies/${document.company.id}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
                             {document.company.name}
                           </Link>
                         ) : (
@@ -419,7 +483,6 @@ export function SalesDocumentsPage() {
                           {printDate(document.createdAt)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-xs text-[#516f90]">{document.owner?.name ?? "—"}</td>
                       <td
                         className="px-4 py-3 text-xs text-[#516f90]"
                         title={new Date(lastEdited).toLocaleString()}

@@ -24,6 +24,13 @@ Brings the two printed OMSONS templates (`OMSONS-Export-Quotation-Template.html`
   them elsewhere is a 400, not a silent drop, because the printed totals block names them.
 - **Options** — Incoterm, currency, mode of shipment, port of loading, payment terms and
   partial/transhipment must come from the template's own lists.
+- **Approval before anything leaves** — a document is `DRAFT` → `PENDING_APPROVAL` →
+  `APPROVED` / `REJECTED`. Only an admin (with a signature uploaded) approves, and only an
+  approved document can be sent, printed or converted into a proforma. Submitting locks the
+  revision; rejecting unlocks it to be fixed and resubmitted.
+- **Approval is per revision** — `POST /:id/revisions` resets the document to `DRAFT` and drops the
+  signature snapshot, so every revision is approved on its own. A document with the admin cannot be
+  revised until the decision comes back.
 - **Before sending** — the buyer's company name and country, at least one product row, and (for a
   quotation) a validity in days.
 - **Locked revisions** — any edit returns 409 with a prompt to raise a new revision.

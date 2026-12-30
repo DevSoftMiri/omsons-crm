@@ -50,24 +50,24 @@ const STYLES = `
 .omsons-doc .head .tag{color:#8a8a8a;font-size:11.5px;margin:3px 0}
 .omsons-doc .head p{color:#8a8a8a;font-size:11px;line-height:1.5}
 .omsons-doc .head .gst{color:#0066b3;font-weight:700}
-.omsons-doc .bar{background:#0066b3;color:#fff;text-align:center;font-weight:700;font-size:13px;letter-spacing:.06em;padding:5px;margin:16px 0 12px}
-.omsons-doc h3{color:#0066b3;font-size:12.5px;letter-spacing:.03em;margin:13px 0 5px}
+.omsons-doc .bar{background:#0066b3;color:#fff;text-align:center;font-weight:700;font-size:13px;letter-spacing:.06em;padding:4px;margin:11px 0 8px}
+.omsons-doc h3{color:#0066b3;font-size:11.5px;letter-spacing:.03em;margin:8px 0 3px}
 .omsons-doc table{width:100%;border-collapse:collapse;table-layout:fixed}
-.omsons-doc td,.omsons-doc th{border:1px solid #9a9a9a;padding:4.5px 7px;font-weight:400;text-align:left;vertical-align:middle;word-break:break-word}
+.omsons-doc td,.omsons-doc th{border:1px solid #9a9a9a;padding:2.5px 6px;font-weight:400;text-align:left;vertical-align:middle;word-break:break-word}
 .omsons-doc .round{border:1px solid #9a9a9a;border-radius:7px;overflow:hidden}
 .omsons-doc .round table td,.omsons-doc .round table th{border:0;border-bottom:1px solid #c9c9c9;border-right:1px solid #c9c9c9}
 .omsons-doc .round tr:last-child td{border-bottom:0}
 .omsons-doc .round td:last-child,.omsons-doc .round th:last-child{border-right:0}
-.omsons-doc .cols3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;align-items:stretch}
-.omsons-doc .cols2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:stretch}
+.omsons-doc .cols3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:stretch}
+.omsons-doc .cols2{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch}
 /* Side-by-side field boxes must read as one grid: every box fills the row's
    height and every line is the same height, so labels line up across columns
    even when one of them wraps to two lines. */
 .omsons-doc .cols3 .round,.omsons-doc .cols2 .round{display:flex}
 .omsons-doc .cols3 .round table,.omsons-doc .cols2 .round table{height:100%}
-.omsons-doc .cols3 .round td,.omsons-doc .cols2 .round td{height:30px;font-size:10.5px;padding:3px 6px;line-height:1.25}
+.omsons-doc .cols3 .round td,.omsons-doc .cols2 .round td{height:21px;font-size:10px;padding:1.5px 6px;line-height:1.2}
 .omsons-doc .lbl{width:44%}
-.omsons-doc .val{min-height:16px}
+.omsons-doc .val{min-height:13px}
 .omsons-doc .grey th{background:#ededed;font-weight:700;text-align:center}
 .omsons-doc .items th{background:#ededed;font-weight:700;font-size:10.5px;text-align:center;padding:6px 3px}
 .omsons-doc .items td{height:20px;font-size:10.5px}
@@ -233,7 +233,7 @@ export function DocumentTemplate({
                 <th>Notify Party</th>
               </tr>
               {PARTY_FIELDS.map(([field, label]) => (
-                <tr key={field} style={field === "address" ? { height: 42 } : undefined}>
+                <tr key={field} style={field === "address" ? { height: 30 } : undefined}>
                   <td>{label}</td>
                   <td>{party(rev.buyer, field)}</td>
                   <td>{party(rev.consignee, field)}</td>

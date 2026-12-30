@@ -11,11 +11,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import Link from "next/link";
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Check,
   CircleSlash,
   FilePlus2,
+  Lock,
   Printer,
+  ShieldCheck,
   Save,
   Send,
 } from "lucide-react";
@@ -45,6 +48,44 @@ const STATUS_STYLES: Record<string, string> = {
   CANCELLED: "bg-[#f5f5f5] text-[#667085]",
 };
 
+/**
+ * Quotation and proforma must never be mistaken for one another, so each type
+ * carries one colour everywhere it appears: blue for a quotation, violet for a
+ * proforma invoice.
+ */
+export const TYPE_STYLES: Record<
+  string,
+  { label: string; short: string; accent: string; pill: string; text: string; soft: string }
+> = {
+  QUOTATION: {
+    label: "Export Quotation",
+    short: "Quotation",
+    accent: "#006b70",
+    pill: "bg-[#eef6f6] text-[#006b70] ring-1 ring-inset ring-[#cfe4e4]",
+    text: "text-[#006b70]",
+    soft: "bg-[#eef6f6]",
+  },
+  PROFORMA: {
+    label: "Proforma Invoice",
+    short: "Proforma",
+    accent: "#ff5c35",
+    pill: "bg-[#fff1eb] text-[#d6441c] ring-1 ring-inset ring-[#ffd7c7]",
+    text: "text-[#d6441c]",
+    soft: "bg-[#fff1eb]",
+  },
+};
+
+export function DocTypePill({ docType }: { docType: string }) {
+  const style = TYPE_STYLES[docType] ?? TYPE_STYLES.QUOTATION;
+  return (
+    <span
+      className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${style.pill}`}
+    >
+      {style.label}
+    </span>
+  );
+}
+
 export function StatusPill({ status }: { status: string }) {
   return (
     <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${STATUS_STYLES[status] ?? STATUS_STYLES.DRAFT}`}>
@@ -71,6 +112,16 @@ export function ApprovalPill({ status }: { status: string }) {
   );
 }
 
+/** The three button shapes the header uses, so nothing drifts out of palette. */
+const BTN = {
+  base: "inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed",
+  quiet:
+    "border border-[#cbd6e2] bg-white text-[#213343] hover:bg-[#f7f9fb] disabled:bg-[#f7f9fb] disabled:text-[#9fb3c8] disabled:border-[#e7edf3]",
+  solid: "bg-[#006b70] text-white hover:bg-[#005b5d] disabled:bg-[#eef2f6] disabled:text-[#9fb3c8]",
+  outline:
+    "border border-[#006b70] bg-white text-[#006b70] hover:bg-[#eef6f6] disabled:opacity-60",
+};
+
 export function DocumentEditor({
   document: salesDocument,
   onChange,
@@ -91,7 +142,12 @@ export function DocumentEditor({
   const [activeId, setActiveId] = useState(revisions[0]?.id ?? "");
   const active = revisions.find((item) => item.id === activeId) ?? revisions[0] ?? null;
   const isNewest = active?.id === revisions[0]?.id;
-  const readOnly = !active || active.isLocked || !isNewest;
+  // Approval covers the words on the page, so a document that is with the admin
+  // or already signed off cannot be edited — a new revision is the way back in.
+  const frozen =
+    salesDocument.approvalStatus === "PENDING_APPROVAL" ||
+    salesDocument.approvalStatus === "APPROVED";
+  const readOnly = !active || active.isLocked || !isNewest || frozen;
 
   const [form, setForm] = useState<FormState | null>(active ? formFromRevision(active, salesDocument.contactId) : null);
   const [catalogue, setCatalogue] = useState<CatalogueProduct[]>([]);
@@ -136,6 +192,22 @@ export function DocumentEditor({
     revision.sends.map((send) => ({ ...send, revisionNo: revision.revisionNo })),
   );
   const approvalStatus = salesDocument.approvalStatus ?? "DRAFT";
+  const typeStyle = TYPE_STYLES[salesDocument.docType] ?? TYPE_STYLES.QUOTATION;
+  const approved = approvalStatus === "APPROVED";
+  // The printed page is the thing that goes to the buyer, so it stays shut until
+  // an admin has signed off. An admin reviewing a pending document may open it,
+  // because that is how the document under review is read.
+  const canPrint = approved || (Boolean(isAdmin) && approvalStatus === "PENDING_APPROVAL");
+  const lockNote = approved
+    ? undefined
+    : approvalStatus === "PENDING_APPROVAL"
+      ? "Waiting for admin approval"
+      : approvalStatus === "REJECTED"
+        ? "Rejected — fix it and resubmit for approval"
+        : "Submit for approval first";
+  // Where the document stands in the flow, for the strip at the foot of the card.
+  const decided = ["ACCEPTED", "REJECTED"].includes(salesDocument.status);
+  const step = decided ? 4 : approved ? 3 : approvalStatus === "PENDING_APPROVAL" ? 1 : 0;
   const approvalLabel =
     approvalStatus === "PENDING_APPROVAL"
       ? "Pending approval"
@@ -149,22 +221,51 @@ export function DocumentEditor({
 
   return (
     <div className="grid gap-4">
-      <header className="rounded-xl border border-[#dbe4ed] bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
+      <header
+        className="overflow-hidden rounded-xl border border-[#dbe4ed] bg-white shadow-sm"
+        style={{ borderTop: `3px solid ${typeStyle.accent}` }}
+      >
+        <div className="p-4">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
             {onBack ? (
-              <button className="text-xs font-semibold text-[#007a8a]" type="button" onClick={onBack}>
-                ← All documents
+              <button
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#007a8a] hover:underline"
+                type="button"
+                onClick={onBack}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> All documents
               </button>
-            ) : null}
-            <h2 className="flex flex-wrap items-center gap-2 text-xl font-bold text-[#213343]">
-              {salesDocument.docType === "QUOTATION" ? "Export Quotation" : "Proforma Invoice"}{" "}
-              {salesDocument.docNumber}
-              <StatusPill status={salesDocument.status} />
-              <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${approvalStyles[approvalStatus]}`}>
-                Approval: {approvalLabel}
+            ) : (
+              <Link
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#007a8a] hover:underline"
+                href="/sales-documents"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> All documents
+              </Link>
+            )}
+            {/* Two different decisions live here — the admin's and the buyer's —
+                so each pill says whose it is. */}
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <DocTypePill docType={salesDocument.docType} />
+              <span className="flex items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#8ca0b3]">
+                  Approval
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${approvalStyles[approvalStatus]}`}
+                >
+                  {approvalLabel}
+                </span>
               </span>
-            </h2>
+              <span className="flex items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#8ca0b3]">
+                  Buyer
+                </span>
+                <StatusPill status={salesDocument.status} />
+              </span>
+            </div>
+            <h2 className="mt-1.5 text-xl font-bold text-[#213343]">{salesDocument.docNumber}</h2>
             <p className="text-sm text-[#516f90]">
               {salesDocument.company?.name}
               {salesDocument.deal ? ` · ${salesDocument.deal.name}` : ""} · {currencySign(active.currency)}{" "}
@@ -179,118 +280,144 @@ export function DocumentEditor({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#e7edf3] pt-3">
             {!readOnly ? (
-              <button
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb] disabled:opacity-60"
-                type="button"
-                disabled={Boolean(busy)}
-                onClick={save}
-              >
+              <button className={`${BTN.base} ${BTN.quiet}`} type="button" disabled={Boolean(busy)} onClick={save}>
                 <Save className="h-4 w-4" /> {busy === "save" ? "Saving…" : "Save"}
               </button>
             ) : null}
-            <Link
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb]"
-              href={printHref}
-              target="_blank"
-            >
-              <Printer className="h-4 w-4" /> Print / PDF
-            </Link>
+
+            {canPrint ? (
+              <Link className={`${BTN.base} ${BTN.quiet}`} href={printHref} target="_blank">
+                <Printer className="h-4 w-4" /> {approved ? "Print / PDF" : "Preview for review"}
+              </Link>
+            ) : (
+              <button className={`${BTN.base} ${BTN.quiet}`} type="button" disabled title={lockNote}>
+                <Lock className="h-4 w-4" /> Print / PDF
+              </button>
+            )}
+
             <button
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white"
+              className={`${BTN.base} ${BTN.solid}`}
               type="button"
-              disabled={approvalStatus !== "APPROVED"}
-              title={approvalStatus !== "APPROVED" ? "Admin approval is required before sending" : undefined}
+              disabled={!approved}
+              title={approved ? undefined : lockNote}
               onClick={() => setSending(true)}
             >
-              <Send className="h-4 w-4" /> Send
+              {approved ? <Send className="h-4 w-4" /> : <Lock className="h-4 w-4" />} Send
             </button>
+
+            {/* The one step that moves the document on sits right after Send. */}
             {approvalStatus === "DRAFT" || approvalStatus === "REJECTED" ? (
               <button
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#006b70] px-3 py-2 text-sm font-semibold text-[#006b70] disabled:opacity-60"
+                className={`${BTN.base} ${BTN.outline}`}
                 type="button"
                 disabled={Boolean(busy)}
-                onClick={() =>
-                  void run("approval", () =>
-                    submitForApproval(salesDocument.id),
-                  )
-                }
+                onClick={() => void run("approval", () => submitForApproval(salesDocument.id))}
               >
-                {approvalStatus === "REJECTED"
-                  ? "Resubmit for approval"
-                  : "Submit for approval"}
+                <ShieldCheck className="h-4 w-4" />
+                {busy === "approval"
+                  ? "Sending…"
+                  : approvalStatus === "REJECTED"
+                    ? "Resubmit for approval"
+                    : "Submit for approval"}
               </button>
             ) : null}
-            {isAdmin && approvalStatus === "PENDING_APPROVAL" ? (
-              <>
-                <button
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#027a48] px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() =>
-                    void run("approve", () =>
-                      approveDocument(salesDocument.id),
-                    )
-                  }
-                >
-                  Approve
-                </button>
-                <button
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#b42318] px-3 py-2 text-sm font-semibold text-[#b42318] disabled:opacity-60"
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => setRejectOpen(true)}
-                >
-                  Reject
-                </button>
-              </>
-            ) : null}
+
+            <span className="mx-1 h-6 w-px bg-[#e7edf3]" />
+
             {isNewest ? (
               <button
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb] disabled:opacity-60"
+                className={`${BTN.base} ${BTN.quiet}`}
                 type="button"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || approvalStatus === "PENDING_APPROVAL"}
+                title={
+                  approvalStatus === "PENDING_APPROVAL"
+                    ? "Wait for the approval decision before revising"
+                    : "A new revision starts from this one and needs admin approval again"
+                }
                 onClick={() => run("revise", () => createRevision(salesDocument.id))}
               >
                 <FilePlus2 className="h-4 w-4" /> {busy === "revise" ? "Working…" : "New revision"}
               </button>
             ) : null}
+
             {salesDocument.docType === "QUOTATION" ? (
               <button
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb] disabled:opacity-60"
+                className={`${BTN.base} ${BTN.quiet}`}
                 type="button"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || !approved}
+                title={approved ? undefined : "The quotation must be approved first"}
                 onClick={() => run("convert", () => convertToProforma(salesDocument.id))}
               >
                 <ArrowLeftRight className="h-4 w-4" /> {busy === "convert" ? "Working…" : "Raise proforma"}
               </button>
             ) : null}
+
+            {/* The buyer's answer. It is a second, later decision, and there is
+                nothing to answer until the admin has signed the document off,
+                so it stays shut until then — for the admin too. */}
             <button
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold text-[#027a48] hover:bg-[#f0fdf4] disabled:opacity-60"
+              className={`${BTN.base} border border-[#cbd6e2] bg-white text-[#027a48] hover:bg-[#f0fdf4] disabled:cursor-not-allowed disabled:border-[#e7edf3] disabled:bg-[#f7f9fb] disabled:text-[#9fb3c8]`}
               type="button"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !approved}
+              title={approved ? "The buyer accepted this document" : lockNote}
               onClick={() => run("accept", () => setDocumentStatus(salesDocument.id, "ACCEPTED"))}
             >
-              <Check className="h-4 w-4" /> Accepted
+              {approved ? <Check className="h-4 w-4" /> : <Lock className="h-4 w-4" />} Accepted
             </button>
             <button
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold text-[#b42318] hover:bg-[#fff1f0] disabled:opacity-60"
+              className={`${BTN.base} border border-[#cbd6e2] bg-white text-[#b42318] hover:bg-[#fff1f0] disabled:cursor-not-allowed disabled:border-[#e7edf3] disabled:bg-[#f7f9fb] disabled:text-[#9fb3c8]`}
               type="button"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !approved}
+              title={approved ? "The buyer turned this document down" : lockNote}
               onClick={() => run("reject", () => setDocumentStatus(salesDocument.id, "REJECTED"))}
             >
-              <CircleSlash className="h-4 w-4" /> Rejected
+              {approved ? <CircleSlash className="h-4 w-4" /> : <Lock className="h-4 w-4" />} Rejected
             </button>
+
+            {/* The admin's own decision sits apart, at the right end of the row,
+                so it is never mistaken for the buyer's. */}
+            {isAdmin && (approvalStatus === "PENDING_APPROVAL" || approved) ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2 rounded-md border border-[#dbe4ed] bg-[#f7f9fb] px-2 py-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#8ca0b3]">
+                  Admin
+                </span>
+                {approvalStatus === "PENDING_APPROVAL" ? (
+                  <button
+                    className={`${BTN.base} bg-[#027a48] text-white hover:bg-[#026a3e] disabled:opacity-60`}
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void run("approve", () => approveDocument(salesDocument.id))}
+                  >
+                    <ShieldCheck className="h-4 w-4" />{" "}
+                    {busy === "approve" ? "Approving…" : "Approve"}
+                  </button>
+                ) : null}
+                <button
+                  className={`${BTN.base} border border-[#f0c4c0] bg-white text-[#b42318] hover:bg-[#fff1f0] disabled:opacity-60`}
+                  type="button"
+                  disabled={Boolean(busy)}
+                  title={
+                    approved
+                      ? "Withdraw this approval — Send, Print and the buyer's answer shut again and the signature comes off"
+                      : undefined
+                  }
+                  onClick={() => setRejectOpen(true)}
+                >
+                  <CircleSlash className="h-4 w-4" /> {approved ? "Withdraw approval" : "Reject"}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
 
         {revisions.length > 1 || active.isLocked ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#e7edf3] pt-3 text-sm">
-            <span className="text-xs font-bold uppercase text-[#516f90]">Revisions</span>
+            <span className="text-xs font-bold uppercase tracking-wide text-[#516f90]">Revisions</span>
             {revisions.map((revision) => (
               <button
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                   revision.id === active.id
                     ? "bg-[#213343] text-white"
                     : "border border-[#cbd6e2] text-[#516f90] hover:bg-[#f7f9fb]"
@@ -300,37 +427,73 @@ export function DocumentEditor({
                 onClick={() => setActiveId(revision.id)}
               >
                 Rev {revision.revisionNo}
-                {revision.isLocked ? " · sent" : ""}
+                {revision.isLocked ? " · locked" : ""}
               </button>
             ))}
           </div>
         ) : null}
 
         {readOnly ? (
-          <p className="mt-3 rounded-md bg-[#f7f9fb] px-3 py-2 text-sm text-[#516f90]">
-            {active.isLocked
-              ? active.lockedAt
+          <p className="mt-3 rounded-md border border-[#e7edf3] bg-[#f7f9fb] px-3 py-2 text-sm text-[#516f90]">
+            {!isNewest
+              ? `Revision ${active.revisionNo} is superseded and read-only.`
+              : active.isLocked && active.lockedAt
                 ? `Revision ${active.revisionNo} was sent on ${printDate(active.lockedAt)} and is read-only. Create a new revision to change anything.`
-                : `Revision ${active.revisionNo} is locked for admin approval and is read-only.`
-              : `Revision ${active.revisionNo} is superseded and read-only.`}
+                : approved
+                  ? `Revision ${active.revisionNo} is approved and read-only, so what was signed off cannot change. Create a new revision to edit it — the new one needs approval again.`
+                  : approvalStatus === "PENDING_APPROVAL"
+                    ? `Revision ${active.revisionNo} is with the admin for approval and is read-only until the decision comes back.`
+                    : `Revision ${active.revisionNo} is read-only.`}
           </p>
         ) : null}
+
         {error ? (
-          <p className="mt-3 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">{error}</p>
+          <p className="mt-3 rounded-md border border-[#f3cfcb] bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">
+            {error}
+          </p>
         ) : null}
         {approvalStatus === "REJECTED" && salesDocument.approvalComment ? (
-          <p className="mt-3 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">
-            Rejection: {salesDocument.approvalComment}
+          <p className="mt-3 rounded-md border border-[#f3cfcb] bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">
+            <b>Rejected:</b> {salesDocument.approvalComment}
           </p>
         ) : null}
-        {approvalStatus === "APPROVED" ? (
-          <p className="mt-3 rounded-md bg-[#e7f7ed] px-3 py-2 text-sm text-[#027a48]">
+        {approved ? (
+          <p className="mt-3 rounded-md border border-[#c7ead6] bg-[#e7f7ed] px-3 py-2 text-sm text-[#027a48]">
             Approved by {salesDocument.approver?.name ?? "an admin"}
             {salesDocument.approvalUpdatedAt
               ? ` on ${new Date(salesDocument.approvalUpdatedAt).toLocaleString()}`
               : ""}
+            {" · "}Rev {active.revisionNo} may be sent and printed.
           </p>
         ) : null}
+        </div>
+
+        {/* The flow across the foot of the card, so nobody wonders why Send and
+            Print are shut. Steps already behind the document are filled in. */}
+        <ol className="flex flex-wrap items-center gap-2 border-t border-[#e7edf3] bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold">
+          {["Draft", "Submitted", "Admin approved", "Send / print", "Buyer's answer"].map((label, index) => {
+            const done = index < step;
+            const here = index === step;
+            return (
+              <li className="flex items-center gap-2" key={label}>
+                {index ? <span className="text-[#cbd6e2]">›</span> : null}
+                <span
+                  className="rounded-full px-2.5 py-1"
+                  style={
+                    here
+                      ? { background: typeStyle.accent, color: "#fff" }
+                      : done
+                        ? { background: "#fff", color: typeStyle.accent, boxShadow: `inset 0 0 0 1px ${typeStyle.accent}40` }
+                        : { background: "#eef2f6", color: "#8ca0b3" }
+                  }
+                >
+                  {done ? "✓ " : ""}
+                  {label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       </header>
 
       <DocumentForm
@@ -387,9 +550,16 @@ export function DocumentEditor({
               ).finally(() => setRejectOpen(false));
             }}
           >
-            <h2 className="text-lg font-bold">Reject document</h2>
+            <h2 className="text-lg font-bold">
+              {approved ? "Withdraw this approval" : "Reject document"}
+            </h2>
+            <p className="mt-1 text-sm text-[#516f90]">
+              {approved
+                ? "The document goes back to the seller, the signature comes off the printed page, and Send and Print shut until it is approved again."
+                : "The document goes back to the seller to be fixed and resubmitted."}
+            </p>
             <label className="mt-4 block text-sm font-semibold">
-              Rejection comment
+              Reason
               <textarea
                 className="mt-1 h-28 w-full rounded-md border border-[#cbd6e2] p-3 font-normal"
                 required
@@ -409,7 +579,7 @@ export function DocumentEditor({
                 className="rounded-md bg-[#b42318] px-4 py-2 font-semibold text-white"
                 type="submit"
               >
-                Reject
+                {approved ? "Withdraw approval" : "Reject"}
               </button>
             </div>
           </form>

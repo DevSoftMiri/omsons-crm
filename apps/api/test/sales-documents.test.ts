@@ -35,6 +35,7 @@ const baseDocument = {
 function createService(overrides: Record<string, unknown> = {}) {
   const calls: Record<string, any[]> = {
     revisionUpdates: [],
+    documentUpdates: [],
     created: [],
     activity: [],
     storageCopies: [],
@@ -59,12 +60,15 @@ function createService(overrides: Record<string, unknown> = {}) {
         fresh = { id: "doc-1", ...data };
         return fresh;
       },
-      update: async ({ data }: any) => ({
-        ...baseDocument,
-        ...(fresh ?? {}),
-        ...data,
-        currentRevision: baseRevision,
-      }),
+      update: async ({ data }: any) => {
+        calls.documentUpdates.push(data);
+        return {
+          ...baseDocument,
+          ...(fresh ?? {}),
+          ...data,
+          currentRevision: baseRevision,
+        };
+      },
     },
     salesDocumentRevision: {
       create: async ({ data }: any) => {
@@ -252,6 +256,91 @@ test("a new revision clones the current one and locks what it came from", async 
   assert.deepEqual(clone.buyer, baseRevision.buyer);
 });
 
+test("an approved revision cannot be edited behind the approval", async () => {
+  const { service } = createService({ document: { approvalStatus: "APPROVED" } });
+  await assert.rejects(
+    service.updateRevision("doc-1", "rev-0", { companyId: "company-1", lineItems: [] }, user as any),
+    /approved and can no longer be edited/,
+  );
+});
+
+test("an admin can withdraw an approval already given", async () => {
+  const { service, calls } = createService({
+    document: {
+      approvalStatus: "APPROVED",
+      approvalSignatureKey: "approval/doc-1/old.png",
+      currentRevisionId: "rev-0",
+    },
+  });
+  const withdrawn = await service.reject(
+    "doc-1",
+    { comment: "Price was wrong" },
+    { ...user, roles: ["Admin"] } as any,
+  );
+  assert.equal((withdrawn as any).approvalStatus, "REJECTED");
+  // The signature must come off the printed page with it.
+  assert.ok(calls.storageRemovals.includes("approval/doc-1/old.png"));
+  assert.equal((withdrawn as any).approvalSignatureKey, null);
+  // And the revision opens again so it can be fixed.
+  const unlocked = calls.revisionUpdates.find((call: any) => call.where.id === "rev-0") as any;
+  assert.equal(unlocked.data.isLocked, false);
+});
+
+test("the buyer's answer is not recorded before the admin has approved", async () => {
+  for (const approvalStatus of ["DRAFT", "PENDING_APPROVAL", "REJECTED"]) {
+    const { service } = createService({ document: { approvalStatus } });
+    await assert.rejects(
+      service.setStatus("doc-1", { status: "ACCEPTED" }, user as any),
+      /must be approved by an admin/,
+    );
+  }
+  // Once approved it goes through, and so does cancelling at any time.
+  const live = createService({ document: { approvalStatus: "APPROVED" } });
+  assert.equal(
+    (await live.service.setStatus("doc-1", { status: "ACCEPTED" }, user as any)).status,
+    "ACCEPTED",
+  );
+  const draft = createService({ document: { approvalStatus: "DRAFT" } });
+  assert.equal(
+    (await draft.service.setStatus("doc-1", { status: "CANCELLED" }, user as any)).status,
+    "CANCELLED",
+  );
+});
+
+test("a draft document cannot be rejected before it is submitted", async () => {
+  const { service } = createService({ document: { approvalStatus: "DRAFT" } });
+  await assert.rejects(
+    service.reject("doc-1", { comment: "No" }, { ...user, roles: ["Admin"] } as any),
+    /pending or already approved/,
+  );
+});
+
+test("a new revision sends the document back for approval", async () => {
+  const { service, calls } = createService({
+    document: {
+      approvalStatus: "APPROVED",
+      approvalSignatureKey: "approval/doc-1/old.png",
+    },
+  });
+  await service.createRevision("doc-1", user as any);
+  // The signature was given to revision 0; it must not travel onto revision 1.
+  assert.ok(calls.storageRemovals.includes("approval/doc-1/old.png"));
+  const reset = calls.documentUpdates.find((data: any) => data.currentRevisionId) as any;
+  assert.equal(reset.approvalStatus, "DRAFT");
+  assert.equal(reset.approvalSignatureKey, null);
+  assert.equal(reset.approverId, null);
+});
+
+test("a document with the admin cannot be revised out from under the review", async () => {
+  const { service } = createService({ document: { approvalStatus: "PENDING_APPROVAL" } });
+  await assert.rejects(service.createRevision("doc-1", user as any), /waiting for admin approval/);
+});
+
+test("a proforma is only raised from an approved quotation", async () => {
+  const { service } = createService({ document: { approvalStatus: "DRAFT" } });
+  await assert.rejects(service.convert("doc-1", {}, user as any), /must be approved/);
+});
+
 test("sending locks the revision, logs it and records it on the account", async () => {
   const { service, calls } = createService();
   await service.send("doc-1", "rev-0", { to: ["buyer@acme.test"] }, user as any);
@@ -370,17 +459,21 @@ test("an admin without an uploaded signature cannot approve", async () => {
   );
 });
 
-test("only a pending document can be approved or rejected", async () => {
+test("only a pending document can be approved, and only a live one rejected", async () => {
   for (const approvalStatus of ["DRAFT", "APPROVED", "REJECTED"]) {
     const approve = createService({ document: { approvalStatus } });
     await assert.rejects(
       approve.service.approve("doc-1", { ...user, roles: ["Admin"] } as any),
       /Only a pending document can be approved/,
     );
+  }
+  // Rejection also covers withdrawing an approval, so only a document that has
+  // never been decided on is out of reach.
+  for (const approvalStatus of ["DRAFT", "REJECTED"]) {
     const reject = createService({ document: { approvalStatus } });
     await assert.rejects(
       reject.service.reject("doc-1", { comment: "No" }, { ...user, roles: ["Admin"] } as any),
-      /Only a pending document can be rejected/,
+      /pending or already approved/,
     );
   }
 });

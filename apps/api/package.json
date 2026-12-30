@@ -29,6 +29,7 @@
     "test:attachments": "tsx --test test/attachment-storage.test.ts",
     "test:sales-documents": "tsx --test test/sales-documents.test.ts",
     "test:admin-images": "tsx --test test/admin-images.test.ts",
+    "test:approval-signature": "tsx --tsconfig tsconfig.json --test test/approval-signature.integration.test.ts",
     "test:catalogue": "tsx --tsconfig tsconfig.json --test test/catalogue-import.test.ts"
   },
   "dependencies": {
