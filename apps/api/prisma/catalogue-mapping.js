@@ -228,7 +228,9 @@ function mapCatalogue(exported, available = undefined) {
         price: null,
         priceLabel: null,
         priceBasis: null,
-        inStock: false,
+        // Catalogue items are stocked by default; sales staff flag the rare
+        // exceptions from the products page.
+        inStock: true,
         images: [],
       });
     }

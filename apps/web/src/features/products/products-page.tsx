@@ -1739,11 +1739,16 @@ function VariantRow({
   onSaved: (product: Product) => void;
 }) {
   const savedPack = variant.pack != null ? String(variant.pack) : "";
+  const savedStock = variant.inStock ?? false;
   const [pack, setPack] = useState(savedPack);
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
   const [message, setMessage] = useState("");
+  // The switch flips at once and the request follows: waiting for the server
+  // made every click feel stuck. A failed save falls back to the saved value.
+  const [stockDraft, setStockDraft] = useState<boolean | null>(null);
 
   useEffect(() => { setPack(savedPack); }, [savedPack]);
+  useEffect(() => { setStockDraft(null); }, [savedStock]);
 
   const save = async (patch: Record<string, unknown>) => {
     setState("saving");
@@ -1755,6 +1760,7 @@ function VariantRow({
       setState("error");
       setMessage(error instanceof Error ? error.message : "Could not save");
       setPack(savedPack);
+      setStockDraft(null);
     }
   };
 
@@ -1762,11 +1768,16 @@ function VariantRow({
   const cellClass =
     "w-full max-w-[90px] rounded border px-2 py-1 text-right text-xs outline-none focus:border-[#006b70] " +
     (state === "error" ? "border-[#e5484d] bg-[#fff5f5]" : "border-[#cdd8e3]");
-  const priced = variant.price != null || Boolean(variant.priceLabel);
+  const inStock = stockDraft ?? savedStock;
 
   return (
     <tr className="border-t border-[#e7edf3]">
-      <td className="px-3 py-3 font-semibold">{variant.sku}</td>
+      <td className="px-3 py-3 font-semibold">
+        {variant.sku}
+        {state === "error" ? (
+          <span className="mt-1 block text-[10px] font-normal text-[#b42318]">{message}</span>
+        ) : null}
+      </td>
       <td className="px-3 py-3">
         {variant.specsText ||
           (Object.entries(variant.specs ?? {})
@@ -1796,28 +1807,60 @@ function VariantRow({
         <VariantPriceInput productId={productId} variant={variant} onSaved={onSaved} />
       </td>
       <td className="px-3 py-3">
-        <label className="inline-flex items-center gap-2 whitespace-nowrap">
-          <input
-            checked={variant.inStock ?? false}
-            disabled={state === "saving"}
-            onChange={(event) => void save({ inStock: event.target.checked })}
-            type="checkbox"
-          />
-          <span className={variant.inStock ? "text-[#16844b]" : "text-[#718096]"}>
-            {variant.inStock ? "In stock" : "Out of stock"}
-          </span>
-        </label>
-      </td>
-      <td className="px-3 py-3 text-right text-[#718096]">
-        {state === "error" ? (
-          <span className="text-[#b42318]">{message}</span>
-        ) : priced ? (
-          ""
-        ) : (
-          "No price"
-        )}
+        <StockToggle
+          inStock={inStock}
+          label={`Stock for ${variant.sku}`}
+          onChange={(next) => {
+            setStockDraft(next);
+            void save({ inStock: next });
+          }}
+        />
       </td>
     </tr>
+  );
+}
+
+/** Switch-style stock control: a tap target big enough to hit on a dense
+ *  table row, with the state spelled out next to it instead of a bare box. */
+function StockToggle({
+  inStock,
+  label,
+  onChange,
+}: {
+  inStock: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      aria-checked={inStock}
+      aria-label={label}
+      className={
+        "inline-flex cursor-pointer items-center gap-2 rounded-full border px-2 py-1 text-xs font-semibold whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#006b70] focus-visible:ring-offset-1 " +
+        (inStock
+          ? "border-[#b7e4ca] bg-[#eefaf3] text-[#16844b] hover:bg-[#e2f6eb]"
+          : "border-[#dbe4ed] bg-[#f6f8fa] text-[#718096] hover:bg-[#eef2f6]")
+      }
+      onClick={() => onChange(!inStock)}
+      role="switch"
+      type="button"
+    >
+      <span
+        aria-hidden="true"
+        className={
+          "relative h-4 w-8 shrink-0 rounded-full transition-colors " +
+          (inStock ? "bg-[#16a05d]" : "bg-[#c3d0dd]")
+        }
+      >
+        <span
+          className={
+            "absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all " +
+            (inStock ? "left-[18px]" : "left-0.5")
+          }
+        />
+      </span>
+      {inStock ? "In stock" : "Out of stock"}
+    </button>
   );
 }
 
@@ -1932,13 +1975,12 @@ function ProductRow({
                     above them. */}
                 <table className="w-full min-w-[760px] table-fixed text-xs">
                   <colgroup>
-                    <col className="w-[14%]" />
-                    <col className="w-[20%]" />
-                    <col className="w-[11%]" />
-                    <col className="w-[12%]" />
                     <col className="w-[16%]" />
-                    <col className="w-[17%]" />
-                    <col className="w-[10%]" />
+                    <col className="w-[24%]" />
+                    <col className="w-[13%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[15%]" />
                   </colgroup>
                   <thead className="bg-[#eaf0f5] text-left">
                     <tr>
@@ -1948,7 +1990,6 @@ function ProductRow({
                       <th className="px-3 py-2 text-right">Pack qty</th>
                       <th className="px-3 py-2 text-right">Price / pack</th>
                       <th className="px-3 py-2">Stock</th>
-                      <th className="px-3 py-2 text-right">Status</th>
                     </tr>
                   </thead>
                   <tbody>
