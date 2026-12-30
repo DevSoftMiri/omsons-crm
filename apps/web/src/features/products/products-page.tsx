@@ -17,6 +17,7 @@ import {
   MoreVertical,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { currencySymbol, formatMoney } from "@/lib/currency";
 
 type Variant = {
   id: string;
@@ -31,13 +32,6 @@ type Variant = {
   priceLabel?: string;
   inStock?: boolean;
   images?: string[];
-};
-const currencySymbols: Record<string, string> = {
-  USD: "$",
-  INR: "\u20b9",
-  EUR: "\u20ac",
-  GBP: "\u00a3",
-  AED: "AED ",
 };
 type SpecCard = { label: string; value: string };
 type Product = {
@@ -318,11 +312,7 @@ export function ProductsPage() {
     if (price === null) return null;
     // Prices are stored in the currency the supplier quoted, so the symbol and
     // the digit grouping follow the record rather than being assumed.
-    const currency = productCurrency(product);
-    return `${currencySymbols[currency] ?? `${currency} `}${price.toLocaleString(
-      currency === "INR" ? "en-IN" : "en-US",
-      { minimumFractionDigits: 2, maximumFractionDigits: 2 },
-    )}`;
+    return formatMoney(price, productCurrency(product));
   };
   return (
     <AppShell>
@@ -1419,6 +1409,7 @@ const PRICE_SHEET_COLUMNS = [
   "Specification",
   "Pack quantity",
   "Price",
+  "Currency",
   "Stock",
 ] as const;
 
@@ -1552,6 +1543,7 @@ function downloadProductsCsv(products: Product[]) {
       variant.specsText ?? "",
       variant.pack ?? "",
       variant.priceLabel ?? (variant.price != null ? String(variant.price) : ""),
+      variant.currency ?? "USD",
       variant.inStock ? "In stock" : "Out of stock",
     ]),
   );
@@ -1699,7 +1691,7 @@ function VariantPriceInput({
   return (
     <div>
       <div className="flex items-center justify-end gap-1.5">
-        <span className="text-[#718096]">$</span>
+        <span className="text-[#718096]">{currencySymbol(variant.currency)}</span>
         <input
           aria-label={`Price for ${variant.sku}`}
           className={
@@ -1902,7 +1894,6 @@ function ProductRow({
             <button className="block w-full rounded px-3 py-2 text-sm" onClick={() => onAction(archived ? "restore" : "archive")} type="button">{archived ? "Restore product" : "Archive product"}</button>
           </div>
         </td>
-        <td className="px-3 py-4">⋮</td>
       </tr>
       {open ? (
         <tr>

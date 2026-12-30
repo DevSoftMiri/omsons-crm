@@ -6,6 +6,7 @@ import { CrmPageFrame, ViewToggle } from '@/components/ui/crm-page-template';
 import { createHeaders, createIdempotencyKey } from '@/lib/idempotency';
 import {
   currencyOptionLabel,
+  currencySymbol,
   DEFAULT_CURRENCY,
   formatMoney,
   formatTotals,
@@ -144,6 +145,8 @@ type CatalogVariant = {
   sku: string;
   name: string;
   price?: number;
+  /** The currency the catalogue price is quoted in. */
+  currency?: string;
   priceLabel?: string;
   pack?: number;
   inStock?: boolean;
@@ -1443,6 +1446,13 @@ function CreateDealModal({
       );
       return;
     }
+    // The catalogue quotes in its own currency, so the first catalogue line
+    // sets the deal's currency rather than letting a USD price be labelled in
+    // rupees. Once there are lines, the seller's chosen currency stands.
+    const catalogueCurrency = selectedVariant.variant.currency;
+    if (!lineItems.length && catalogueCurrency && catalogueCurrency !== dealCurrency) {
+      setDealCurrency(catalogueCurrency);
+    }
     setLineItems((current) => [
       ...current,
       {
@@ -1462,8 +1472,7 @@ function CreateDealModal({
     setSuggestionsOpen(false);
     setLineItemError('');
   };
-  const money = (value: number) =>
-    `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+  const money = (value: number) => formatMoney(value, dealCurrency);
   const field = (label: string, children: React.ReactNode) => (
     <label className="block text-xs font-semibold text-[#213343]">
       <span className="mb-1 block">{label}</span>
@@ -1884,7 +1893,7 @@ function CreateDealModal({
                   aria-label="Unit price"
                   className={input}
                   min="0"
-                  placeholder="Unit price ₹"
+                  placeholder={`Unit price ${currencySymbol(dealCurrency)}`}
                   step="0.01"
                   type="number"
                   value={unitPriceInput}
