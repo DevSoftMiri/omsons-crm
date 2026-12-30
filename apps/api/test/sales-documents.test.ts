@@ -26,20 +26,33 @@ const baseDocument = {
   contactId: null,
   dealId: null,
   status: "DRAFT",
+  approvalStatus: "APPROVED",
   currentRevision: { ...baseRevision },
   revisions: [{ ...baseRevision }],
 };
 
 /** A service wired to in-memory stand-ins for Prisma, activity and mail. */
 function createService(overrides: Record<string, unknown> = {}) {
-  const calls: Record<string, unknown[]> = { revisionUpdates: [], created: [], activity: [] };
+  const calls: Record<string, any[]> = {
+    revisionUpdates: [],
+    created: [],
+    activity: [],
+    storageCopies: [],
+    storageRemovals: [],
+  };
   // The document the current call created, so an update after it reads back what
   // was written rather than the fixture.
   let fresh: Record<string, unknown> | null = null;
   const prisma = {
     company: { findUnique: async () => company },
     salesDocument: {
-      findUnique: async () => ({ ...baseDocument, ...(overrides.document ?? {}) }),
+      // create() and createRevision() read the document back after their
+      // transaction commits, so a read must see what the call just wrote.
+      findUnique: async () => ({
+        ...baseDocument,
+        ...(fresh ?? {}),
+        ...(overrides.document ?? {}),
+      }),
       findFirst: async () => (overrides.lastNumber ? { docNumber: overrides.lastNumber } : null),
       create: async ({ data }: any) => {
         calls.created.push(data);
@@ -65,14 +78,38 @@ function createService(overrides: Record<string, unknown> = {}) {
     },
     salesDocumentSend: { create: async ({ data }: any) => ({ id: "send-1", ...data }) },
     setting: { findUnique: async () => null },
-    user: { findUnique: async () => ({ name: "Rep", email: "rep@omsons.com", phone: null, designation: null }) },
+    user: {
+      findUnique: async () => ({
+        name: "Rep",
+        email: "rep@omsons.com",
+        phone: null,
+        designation: null,
+        signatureImageKey: "signature.png",
+        signatureImageMime: "image/png",
+        ...((overrides.approver as Record<string, unknown>) ?? {}),
+      }),
+    },
     deal: { findFirst: async () => ({ id: "deal-1" }) },
     contact: { findFirst: async () => ({ id: "contact-1" }) },
     $transaction: async (fn: any) => fn(prisma),
   };
   const activity = { record: async (_db: unknown, input: unknown) => { calls.activity.push(input); return input; } };
   const mail = { send: async () => ({ id: "email-1" }) };
-  const service = new SalesDocumentsService(prisma as any, activity as any, mail as any);
+  const storage = {
+    copy: async (sourceKey: string, targetKey: string) => {
+      calls.storageCopies.push({ sourceKey, targetKey });
+    },
+    remove: async (key: string | null | undefined) => {
+      calls.storageRemovals.push(key);
+    },
+    read: () => ({ pipe: () => undefined }),
+  };
+  const service = new SalesDocumentsService(
+    prisma as any,
+    activity as any,
+    mail as any,
+    storage as any,
+  );
   return { service, calls, prisma };
 }
 
@@ -265,6 +302,186 @@ test("a manual send needs to say how it went out", async () => {
     user as any,
   );
   assert.equal((sent as any).status, "DRAFT");
+});
+
+test("approval transitions are independent and a pending document cannot be sent", async () => {
+  const submit = createService({
+    document: { approvalStatus: "DRAFT" },
+  });
+  const submitted = await submit.service.submitApproval("doc-1", user as any);
+  assert.equal((submitted as any).approvalStatus, "PENDING_APPROVAL");
+
+  const pending = createService({
+    document: { approvalStatus: "PENDING_APPROVAL" },
+  });
+  await assert.rejects(
+    pending.service.send("doc-1", "rev-0", { to: ["a@b.test"] }, user as any),
+    /must be approved/,
+  );
+
+  const reject = createService({
+    document: { approvalStatus: "PENDING_APPROVAL" },
+  });
+  await assert.rejects(
+    reject.service.reject("doc-1", {}, { ...user, roles: ["Admin"] } as any),
+    /rejection comment is required/,
+  );
+  const rejected = await reject.service.reject(
+    "doc-1",
+    { comment: "Add buyer country" },
+    { ...user, roles: ["Admin"] } as any,
+  );
+  assert.equal((rejected as any).approvalStatus, "REJECTED");
+  assert.equal((rejected as any).approvalComment, "Add buyer country");
+
+  const approve = createService({
+    document: { approvalStatus: "PENDING_APPROVAL" },
+  });
+  const approved = await approve.service.approve(
+    "doc-1",
+    { ...user, roles: ["Admin"] } as any,
+  );
+  assert.equal((approved as any).approvalStatus, "APPROVED");
+  assert.equal((approved as any).approverId, "user-1");
+});
+
+
+test("only an admin can approve or reject", async () => {
+  const approve = createService({ document: { approvalStatus: "PENDING_APPROVAL" } });
+  await assert.rejects(
+    approve.service.approve("doc-1", user as any),
+    /Admin access required/,
+  );
+  const reject = createService({ document: { approvalStatus: "PENDING_APPROVAL" } });
+  await assert.rejects(
+    reject.service.reject("doc-1", { comment: "No" }, user as any),
+    /Admin access required/,
+  );
+});
+
+test("an admin without an uploaded signature cannot approve", async () => {
+  const { service } = createService({
+    document: { approvalStatus: "PENDING_APPROVAL" },
+    approver: { signatureImageKey: null, signatureImageMime: null },
+  });
+  await assert.rejects(
+    service.approve("doc-1", { ...user, roles: ["Admin"] } as any),
+    /Upload your signature/,
+  );
+});
+
+test("only a pending document can be approved or rejected", async () => {
+  for (const approvalStatus of ["DRAFT", "APPROVED", "REJECTED"]) {
+    const approve = createService({ document: { approvalStatus } });
+    await assert.rejects(
+      approve.service.approve("doc-1", { ...user, roles: ["Admin"] } as any),
+      /Only a pending document can be approved/,
+    );
+    const reject = createService({ document: { approvalStatus } });
+    await assert.rejects(
+      reject.service.reject("doc-1", { comment: "No" }, { ...user, roles: ["Admin"] } as any),
+      /Only a pending document can be rejected/,
+    );
+  }
+});
+
+test("a document already awaiting approval cannot be submitted again", async () => {
+  const { service } = createService({ document: { approvalStatus: "PENDING_APPROVAL" } });
+  await assert.rejects(
+    service.submitApproval("doc-1", user as any),
+    /cannot be submitted for approval/,
+  );
+});
+
+test("submitting locks the revision and rejecting unlocks it for the creator", async () => {
+  const submit = createService({
+    document: { approvalStatus: "DRAFT", currentRevisionId: "rev-0" },
+  });
+  await submit.service.submitApproval("doc-1", user as any);
+  assert.deepEqual(
+    submit.calls.revisionUpdates.map((call: any) => call.data.isLocked),
+    [true],
+  );
+
+  const reject = createService({
+    document: { approvalStatus: "PENDING_APPROVAL", currentRevisionId: "rev-0" },
+  });
+  await reject.service.reject("doc-1", { comment: "Fix the buyer" }, { ...user, roles: ["Admin"] } as any);
+  assert.deepEqual(
+    reject.calls.revisionUpdates.map((call: any) => call.data.isLocked),
+    [false],
+  );
+});
+
+test("approving snapshots the signature instead of pointing at the live one", async () => {
+  const { service, calls } = createService({
+    document: { approvalStatus: "PENDING_APPROVAL" },
+  });
+  const approved = await service.approve("doc-1", { ...user, roles: ["Admin"] } as any);
+  assert.equal(calls.storageCopies.length, 1);
+  assert.equal(calls.storageCopies[0].sourceKey, "signature.png");
+  // The snapshot is a separate per-document file, so replacing the admin
+  // signature later cannot alter an already approved document.
+  assert.notEqual(calls.storageCopies[0].targetKey, "signature.png");
+  assert.match(calls.storageCopies[0].targetKey, /^approval\/doc-1\//);
+  assert.equal(
+    (approved as any).approvalSignatureKey,
+    calls.storageCopies[0].targetKey,
+  );
+});
+
+test("a stale snapshot is deleted when a document is rejected or resubmitted", async () => {
+  const reject = createService({
+    document: {
+      approvalStatus: "PENDING_APPROVAL",
+      approvalSignatureKey: "approval/doc-1/old.png",
+    },
+  });
+  await reject.service.reject("doc-1", { comment: "Redo" }, { ...user, roles: ["Admin"] } as any);
+  assert.ok(reject.calls.storageRemovals.includes("approval/doc-1/old.png"));
+
+  const resubmit = createService({
+    document: {
+      approvalStatus: "REJECTED",
+      approvalSignatureKey: "approval/doc-1/old.png",
+    },
+  });
+  await resubmit.service.submitApproval("doc-1", user as any);
+  assert.ok(resubmit.calls.storageRemovals.includes("approval/doc-1/old.png"));
+});
+
+test("a rejected document cannot be sent until it is approved again", async () => {
+  const { service } = createService({ document: { approvalStatus: "REJECTED" } });
+  await assert.rejects(
+    service.send("doc-1", "rev-0", { to: ["a@b.test"] }, user as any),
+    /must be approved/,
+  );
+  await assert.rejects(
+    service.logSend("doc-1", "rev-0", { to: "a@b.test", method: "WhatsApp" }, user as any),
+    /must be approved/,
+  );
+});
+
+test("the approved signature is served only while the document stays approved", async () => {
+  const approved = createService({
+    document: {
+      approvalStatus: "APPROVED",
+      approvalSignatureKey: "approval/doc-1/a.png",
+      approvalSignatureMime: "image/png",
+    },
+  });
+  const image = await approved.service.approvedSignature("doc-1");
+  assert.equal(image.mime, "image/png");
+
+  for (const approvalStatus of ["DRAFT", "PENDING_APPROVAL", "REJECTED"]) {
+    const other = createService({
+      document: { approvalStatus, approvalSignatureKey: "approval/doc-1/a.png" },
+    });
+    await assert.rejects(
+      other.service.approvedSignature("doc-1"),
+      /Approved signature not found/,
+    );
+  }
 });
 
 test("only a quotation converts to a proforma invoice", async () => {

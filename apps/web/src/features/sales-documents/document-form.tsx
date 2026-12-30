@@ -437,6 +437,7 @@ export function DocumentForm({
           productName: product.name,
           variantName: variant.name,
           specification: variant.specsText || fallbackSpecification,
+          hsCode: typeof variant.specs?.hsCode === "string" ? variant.specs.hsCode : "",
           category: product.category ?? "",
           pack: variant.pack ?? 1,
           // A catalogue number nobody has priced yet has no price, which is not
@@ -472,8 +473,9 @@ export function DocumentForm({
       catalogueNo: option.sku,
       description: option.productName,
       specification: option.specification,
+      hsCode: option.hsCode ?? "",
       packSize,
-      qty: line.qty || packSize,
+      qty: line.qty || 1,
       unitPrice: option.price ?? line.unitPrice,
       productId: option.productId,
       variantId: option.variantId,

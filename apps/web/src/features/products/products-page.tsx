@@ -752,6 +752,11 @@ function EditProductModal({
                   {variant.specsText ? (
                     <span className="block truncate text-xs text-[#718096]">{variant.specsText}</span>
                   ) : null}
+                  {variant.specs?.hsCode ? (
+                    <span className="block truncate text-xs text-[#718096]">
+                      HS Code: {variant.specs.hsCode}
+                    </span>
+                  ) : null}
                 </span>
                 <VariantPriceInput
                   productId={product.id}
@@ -1407,6 +1412,7 @@ const PRICE_SHEET_COLUMNS = [
   "Subcategory",
   "Cat. No.",
   "Specification",
+  "HS Code",
   "Pack quantity",
   "Price",
   "Currency",
@@ -1541,6 +1547,7 @@ function downloadProductsCsv(products: Product[]) {
       product.subcategory ?? "",
       variant.sku,
       variant.specsText ?? "",
+      variant.specs?.hsCode ?? "",
       variant.pack ?? "",
       variant.priceLabel ?? (variant.price != null ? String(variant.price) : ""),
       variant.currency ?? "USD",
@@ -1695,7 +1702,7 @@ function VariantPriceInput({
         <input
           aria-label={`Price for ${variant.sku}`}
           className={
-            "w-28 rounded border px-2 py-1 text-right text-xs outline-none focus:border-[#006b70] " +
+            "w-full max-w-[86px] rounded border px-2 py-1 text-right text-xs outline-none focus:border-[#006b70] " +
             (state === "error" ? "border-[#e5484d] bg-[#fff5f5]" : "border-[#cdd8e3]")
           }
           inputMode="decimal"
@@ -1753,7 +1760,7 @@ function VariantRow({
 
   const commitPack = () => { if (pack.trim() !== savedPack) void save({ pack: pack.trim() }); };
   const cellClass =
-    "w-28 rounded border px-2 py-1 text-right text-xs outline-none focus:border-[#006b70] " +
+    "w-full max-w-[90px] rounded border px-2 py-1 text-right text-xs outline-none focus:border-[#006b70] " +
     (state === "error" ? "border-[#e5484d] bg-[#fff5f5]" : "border-[#cdd8e3]");
   const priced = variant.price != null || Boolean(variant.priceLabel);
 
@@ -1761,13 +1768,19 @@ function VariantRow({
     <tr className="border-t border-[#e7edf3]">
       <td className="px-3 py-3 font-semibold">{variant.sku}</td>
       <td className="px-3 py-3">
-        {variant.specsText ??
+        {variant.specsText ||
           (Object.entries(variant.specs ?? {})
+            // hsCode has a column of its own alongside this one, so it is not
+            // repeated in the catch-all list of remaining specs.
+            .filter(([key]) => key !== "hsCode")
             .map(([key, value]) => `${key}: ${value}`)
             .join("; ") ||
             "--")}
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 font-mono text-[11px]">
+        {variant.specs?.hsCode || "--"}
+      </td>
+      <td className="px-3 py-3 text-right">
         <input
           aria-label={`Pack quantity for ${variant.sku}`}
           className={cellClass}
@@ -1783,7 +1796,7 @@ function VariantRow({
         <VariantPriceInput productId={productId} variant={variant} onSaved={onSaved} />
       </td>
       <td className="px-3 py-3">
-        <label className="inline-flex items-center gap-2">
+        <label className="inline-flex items-center gap-2 whitespace-nowrap">
           <input
             checked={variant.inStock ?? false}
             disabled={state === "saving"}
@@ -1913,11 +1926,25 @@ function ProductRow({
                 </ul>
               </div>
               <div className="overflow-x-auto rounded-lg border border-[#dbe4ed]">
-                <table className="w-full min-w-[700px] text-xs">
+                {/* Fixed widths keep each editable cell under its own header:
+                    left to the free-text columns the inputs drift to the middle
+                    of an over-wide column and no longer line up with the label
+                    above them. */}
+                <table className="w-full min-w-[760px] table-fixed text-xs">
+                  <colgroup>
+                    <col className="w-[14%]" />
+                    <col className="w-[20%]" />
+                    <col className="w-[11%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[16%]" />
+                    <col className="w-[17%]" />
+                    <col className="w-[10%]" />
+                  </colgroup>
                   <thead className="bg-[#eaf0f5] text-left">
                     <tr>
                       <th className="px-3 py-2">Cat. No.</th>
                       <th className="px-3 py-2">Specifications</th>
+                      <th className="px-3 py-2">HS Code</th>
                       <th className="px-3 py-2 text-right">Pack qty</th>
                       <th className="px-3 py-2 text-right">Price / pack</th>
                       <th className="px-3 py-2">Stock</th>

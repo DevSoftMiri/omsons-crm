@@ -202,7 +202,7 @@ export const computeLine = (raw: Record<string, unknown>, srNo: number): LineIte
     unitPrice: round2(unitPrice),
     discountPct,
     netPrice: round2(discounted * packSize),
-    amount: round2(discounted * qty),
+    amount: round2(discounted * packSize * qty),
     productId: text(raw.productId) || null,
     variantId: text(raw.variantId) || null,
   };

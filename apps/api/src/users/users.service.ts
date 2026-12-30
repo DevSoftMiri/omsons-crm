@@ -5,8 +5,17 @@ import {
 } from "@nestjs/common";
 import { QueryDto } from "../common/dto/query.dto";
 import { PrismaService } from "../prisma/prisma.service";
+import { AttachmentStorageService } from "../attachments/attachment-storage.service";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
+import { extname } from "node:path";
+
+const ALLOWED_IMAGE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+];
 
 export type UserRecord = {
   id: string;
@@ -18,7 +27,91 @@ export type UserRecord = {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: AttachmentStorageService,
+  ) {}
+  async uploadAdminImage(
+    userId: string,
+    kind: "profile" | "signature",
+    file: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,
+  ) {
+    if (!file) throw new BadRequestException("No image was uploaded");
+    // Restricted to raster formats on purpose. These files are streamed back from
+    // the API origin, and an SVG can carry script, so accepting any "image/*" type
+    // would turn a signature upload into stored XSS.
+    if (!ALLOWED_IMAGE_MIMES.includes(file.mimetype.toLowerCase()))
+      throw new BadRequestException(
+        "Upload a PNG, JPEG or WebP image",
+      );
+    if (file.size > 5 * 1024 * 1024)
+      throw new BadRequestException("Image must be 5 MB or smaller");
+    const current =
+      kind === "profile"
+        ? await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { profileImageKey: true },
+          })
+        : await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { signatureImageKey: true },
+          });
+    if (!current) throw new NotFoundException("Admin user not found");
+    const key = this.storage.keyFor(userId, extname(file.originalname));
+    await this.storage.write(key, file.buffer);
+    const oldKey =
+      kind === "profile"
+        ? (current as { profileImageKey: string | null }).profileImageKey
+        : (current as { signatureImageKey: string | null }).signatureImageKey;
+    await this.prisma.user.update({
+      where: { id: userId },
+      data:
+        kind === "profile"
+          ? { profileImageKey: key, profileImageMime: file.mimetype }
+          : { signatureImageKey: key, signatureImageMime: file.mimetype },
+    });
+    await this.storage.remove(oldKey);
+    return {
+      profileImageUrl:
+        kind === "profile"
+          ? `/api/users/admin/${userId}/profile-image`
+          : undefined,
+      signatureImageUrl:
+        kind === "signature"
+          ? `/api/users/admin/${userId}/signature-image`
+          : undefined,
+    };
+  }
+
+  async adminImage(
+    userId: string,
+    kind: "profile" | "signature",
+  ): Promise<{ key: string; mime: string }> {
+    const user =
+      kind === "profile"
+        ? await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { profileImageKey: true, profileImageMime: true },
+          })
+        : await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { signatureImageKey: true, signatureImageMime: true },
+          });
+    if (!user) throw new NotFoundException("Admin user not found");
+    const key =
+      kind === "profile"
+        ? (user as { profileImageKey: string | null }).profileImageKey
+        : (user as { signatureImageKey: string | null }).signatureImageKey;
+    if (!key) throw new NotFoundException("Image not uploaded");
+    return {
+      key,
+      mime:
+        (kind === "profile"
+          ? (user as { profileImageMime: string | null }).profileImageMime
+          : (user as { signatureImageMime: string | null }).signatureImageMime) ??
+        "application/octet-stream",
+    };
+  }
   async list(query: QueryDto) {
     const users = await this.prisma.user.findMany({
       where: { isActive: true },

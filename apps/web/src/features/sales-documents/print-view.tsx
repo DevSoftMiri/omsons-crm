@@ -11,6 +11,8 @@ import { getRevision } from "./api";
 import { DocumentTemplate } from "./document-template";
 import type { DocType } from "./document-math";
 import type { DocumentRevision, SalesDocument } from "./types";
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 
 export function DocumentPrintView({ id, revisionId }: { id: string; revisionId: string }) {
   const [data, setData] = useState<(DocumentRevision & { document: SalesDocument }) | null>(null);
@@ -43,6 +45,11 @@ export function DocumentPrintView({ id, revisionId }: { id: string; revisionId: 
       docType={data.document.docType as DocType}
       docNumber={data.document.docNumber}
       revision={data}
+      approvalSignatureUrl={
+        data.document.approvalStatus === "APPROVED"
+          ? `${API_URL}/sales-documents/${data.document.id}/approval-signature`
+          : undefined
+      }
     />
   );
 }

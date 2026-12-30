@@ -151,10 +151,12 @@ export function DocumentTemplate({
   docType,
   docNumber,
   revision,
+  approvalSignatureUrl,
 }: {
   docType: DocType;
   docNumber: string;
   revision: DocumentRevision;
+  approvalSignatureUrl?: string;
 }) {
   const quotation = docType === "QUOTATION";
   const rev = revision;
@@ -421,10 +423,11 @@ export function DocumentTemplate({
         </div>
 
         <div className="redbox">
-          PAYMENT SECURITY : OMSONS never changes its bank details by email. If you receive any
-          request to pay into a different account, do not pay.
-          <br />
-          Call on +91-99925 25018 to verify.
+          <div>PAYMENT SECURITY : OMSONS never changes its bank details by email.</div>
+          <div>
+            If you receive any request to pay into a different account, do not pay. Call on
+            +91-99925 25018 to verify.
+          </div>
         </div>
 
         <h3>In case of payment by Letter of Credit</h3>
@@ -443,6 +446,20 @@ export function DocumentTemplate({
             <br />
             <br />
             Authorised Signatory
+            {approvalSignatureUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={approvalSignatureUrl}
+                alt="Approved authorised signature"
+                style={{
+                  display: "block",
+                  maxWidth: 180,
+                  maxHeight: 70,
+                  margin: "6px 0",
+                  objectFit: "contain",
+                }}
+              />
+            ) : null}
             <br />
             <br />
             Name : {rev.signatoryName ?? ""}

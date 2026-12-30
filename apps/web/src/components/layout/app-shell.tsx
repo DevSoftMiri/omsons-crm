@@ -101,6 +101,9 @@ export function AppShell({
   )
     ? "Admin"
     : user?.designation?.trim() || "Staff";
+  const isAdmin = user?.roles?.some(
+    (role) => role.toLowerCase() === "admin",
+  );
   const adminNavigation = user?.roles?.some(
     (role) => role.toLowerCase() === "admin",
   )
@@ -754,8 +757,19 @@ export function AppShell({
                 aria-expanded={profileOpen}
                 aria-haspopup="menu"
               >
-                <span className="grid h-6 w-6 place-items-center rounded-full bg-[#dbe4ed] text-xs font-semibold text-[#516f90]">
+                <span className="relative grid h-6 w-6 place-items-center overflow-hidden rounded-full bg-[#dbe4ed] text-xs font-semibold text-[#516f90]">
                   {(user.name || user.email || "U").charAt(0).toUpperCase()}
+                  {isAdmin && user.id ? (
+                    // eslint-disable-next-next-line @next/next/no-img-element
+                    <img
+                      className="absolute inset-0 h-full w-full object-cover"
+                      src={`${apiUrl}/users/admin/${user.id}/profile-image`}
+                      alt=""
+                      onError={(event) => {
+                        event.currentTarget.style.display = "none";
+                      }}
+                    />
+                  ) : null}
                 </span>
                 <span className="hidden text-left sm:inline">
                   <span className="block text-base font-bold">
@@ -780,6 +794,16 @@ export function AppShell({
                       {displayRole}
                     </p>
                   </div>
+                  {isAdmin ? (
+                    <Link
+                      className="mt-1 block w-full rounded-md px-3 py-2 text-left text-sm text-white/85 hover:bg-white/10"
+                      href="/settings/admin"
+                      onClick={() => setProfileOpen(false)}
+                      role="menuitem"
+                    >
+                      Admin profile & signature
+                    </Link>
+                  ) : null}
                   <button
                     className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-white/85 hover:bg-white/10"
                     onClick={() => void logout()}

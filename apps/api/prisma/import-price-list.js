@@ -58,7 +58,12 @@ const parsePack = (raw) => {
   const book = XLSX.readFile(resolved);
   const sheet = sheetName || book.SheetNames[0];
   if (!book.Sheets[sheet]) throw new Error(`No sheet named "${sheet}". Found: ${book.SheetNames.join(", ")}`);
-  const rows = XLSX.utils.sheet_to_json(book.Sheets[sheet], { defval: null });
+  // raw:false reads each cell as Excel displays it, not as it is stored. The
+  // sheet keeps a capacity of "10 ml" as the number 10 and puts the unit in the
+  // cell format, so reading raw values silently drops every unit and the
+  // Specification column ends up quoting a bare "10". HS codes are plain digits
+  // either way, so nothing else changes.
+  const rows = XLSX.utils.sheet_to_json(book.Sheets[sheet], { defval: null, raw: false });
 
   const column = (row, ...names) => {
     for (const name of names) {
@@ -77,15 +82,20 @@ const parsePack = (raw) => {
   for (const row of rows) {
     const sku = String(column(row, "cat no.", "cat no", "catalogue no.", "sku") ?? "").trim();
     if (!sku) continue;
-    const parsed = parsePrice(column(row, "unit price", "price"));
-    const pack = parsePack(column(row, "pack"));
+    const description = String(column(row, "description") ?? "").trim();
+    const hsCode = String(column(row, "hs code") ?? "").trim();
+    // The quotation's Specification column is the capacity the sheet quotes
+    // ("250 ml", "350°C"). The sheet's Description repeats the product name,
+    // which already fills the Product Description column, so it is not used
+    // as the specification.
+    const capacity = String(column(row, "capacity") ?? "").trim();
     if (wanted.has(sku)) duplicates.push(sku);
-    if (parsed.kind === "label") onRequest.push(sku);
-    if (parsed.kind === "blank") { blanks.push(sku); continue; }
-    wanted.set(sku, { sku, parsed, pack });
+    if (!description && !hsCode && !capacity) { blanks.push(sku); continue; }
+    wanted.set(sku, { sku, description, hsCode, capacity });
   }
 
-  const variants = await prisma.productVariant.findMany({ select: { id: true, sku: true, price: true } });
+  const variants = await prisma.productVariant.findMany({ select: { id: true, sku: true, specs: true, specsText: true } });
+  const byId = new Map(variants.map((variant) => [variant.id, variant]));
   const bySku = new Map();
   for (const variant of variants) bySku.set(variant.sku, [...(bySku.get(variant.sku) ?? []), variant]);
 
@@ -96,12 +106,24 @@ const parsePack = (raw) => {
     // A trailing * in the sheet marks a footnote, not a different catalogue number.
     const matches = bySku.get(sku) ?? bySku.get(sku.replace(/\*+$/, "")) ?? [];
     if (!matches.length) { unmatched.push(sku); continue; }
-    if (matches.length > 1) { ambiguous.push(sku); continue; }
-    const data = entry.parsed.kind === "price"
-      ? { price: entry.parsed.value, priceLabel: entry.parsed.value.toFixed(2), currency }
-      : { price: null, priceLabel: entry.parsed.value, currency };
-    if (entry.pack !== null) data.pack = entry.pack;
-    writes.push({ id: matches[0].id, sku, data });
+    // The CRM sometimes holds the same catalogue number on more than one variant
+    // row. HS code and capacity describe the catalogue number itself, so they are
+    // the same whichever row they land on: write every row rather than skipping
+    // the number and leaving its HS Code column blank on every quotation.
+    if (matches.length > 1) ambiguous.push(sku);
+    for (const match of matches) {
+      const data = {
+        // Keep HS code out of the visible specification; it is stored separately
+        // in specs and mapped to the quotation's HS Code column by the web app.
+        specsText: entry.capacity || null,
+        specs: {
+          ...(match.specs || {}),
+          ...(entry.hsCode ? { hsCode: entry.hsCode } : {}),
+          ...(entry.capacity ? { capacity: entry.capacity } : {}),
+        },
+      };
+      writes.push({ id: match.id, sku, data });
+    }
   }
 
   const report = {
@@ -112,8 +134,7 @@ const parsePack = (raw) => {
     sheetRows: rows.length,
     catalogueNumbers: wanted.size,
     willWrite: writes.length,
-    pricedOnRequest: onRequest.length,
-    blankPriceSkipped: blanks.length,
+    blankDescriptionSkipped: blanks.length,
     duplicateRowsInSheet: duplicates.length,
     unmatchedInCrm: unmatched.length,
     ambiguousInCrm: ambiguous.length,
@@ -126,14 +147,24 @@ const parsePack = (raw) => {
   csv("unmatched.csv", "Cat no.", unmatched);
   csv("ambiguous.csv", "Cat no.", ambiguous);
   csv("on-request.csv", "Cat no.", onRequest);
+  // This importer writes HS code and capacity, not price, so the report shows
+  // what each catalogue number gains and what it had before.
+  const cell = (value) => {
+    const output = value == null ? "" : String(value);
+    return /[",\n]/.test(output) ? `"${output.replace(/"/g, '""')}"` : output;
+  };
   csv(
     "changes.csv",
-    "Cat no.,Previous,New,Currency",
+    "Cat no.,Previous HS code,New HS code,Previous specification,New specification",
     writes.slice(0, 20000).map((write) => {
-      const previous = (bySku.get(write.sku) ?? bySku.get(write.sku.replace(/\*+$/, "")) ?? [])[0];
-      const before = previous?.price == null ? "" : String(previous.price);
-      const after = write.data.price == null ? write.data.priceLabel : String(write.data.price);
-      return `${write.sku},${before},${after},${currency}`;
+      const before = byId.get(write.id);
+      return [
+        cell(write.sku),
+        cell((before?.specs || {}).hsCode ?? ""),
+        cell((write.data.specs || {}).hsCode ?? ""),
+        cell(before?.specsText ?? ""),
+        cell(write.data.specsText ?? ""),
+      ].join(",");
     }),
   );
 
@@ -146,17 +177,30 @@ const parsePack = (raw) => {
     return;
   }
 
+  // One UPDATE ... FROM (VALUES ...) a chunk, rather than an UPDATE a row.
+  // Row-by-row meant 5,600 round trips to a remote database and took half an
+  // hour; this does the same work in a few seconds.
   let written = 0;
-  const batchSize = 200;
+  const batchSize = 500;
   for (let index = 0; index < writes.length; index += batchSize) {
     const batch = writes.slice(index, index + batchSize);
-    await prisma.$transaction(
-      batch.map((write) => prisma.productVariant.update({ where: { id: write.id }, data: write.data })),
+    const params = [];
+    const tuples = batch.map((write, position) => {
+      const base = position * 3;
+      params.push(write.id, write.data.specsText, JSON.stringify(write.data.specs));
+      return `($${base + 1}::text, $${base + 2}::text, $${base + 3}::jsonb)`;
+    });
+    await prisma.$executeRawUnsafe(
+      `UPDATE "ProductVariant" AS pv
+         SET "specsText" = v.spec_text, "specs" = v.specs
+         FROM (VALUES ${tuples.join(",")}) AS v(id, spec_text, specs)
+        WHERE pv."id" = v.id`,
+      ...params,
     );
     written += batch.length;
     process.stdout.write(`\rwritten ${written}/${writes.length}`);
   }
-  console.log(`\nDone. ${written} catalogue numbers priced in ${currency}.`);
+  console.log(`\nDone. ${written} catalogue variants updated with HS code and specification.`);
   await prisma.$disconnect();
 })().catch(async (error) => {
   console.error(error.message);

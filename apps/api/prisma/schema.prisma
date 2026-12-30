@@ -19,6 +19,10 @@ model User {
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   designation            String?
+  profileImageKey        String?
+  profileImageMime       String?
+  signatureImageKey      String?
+  signatureImageMime     String?
   sourceStaffId          String?                 @unique
   managerId              String?
   activities             Activity[]
@@ -50,6 +54,7 @@ model User {
   createdSalesDocuments  SalesDocument[]         @relation("SalesDocumentCreator")
   salesDocumentRevisions SalesDocumentRevision[] @relation("SalesDocumentRevisionCreator")
   salesDocumentSends     SalesDocumentSend[]     @relation("SalesDocumentSender")
+  approvedSalesDocuments SalesDocument[]         @relation("SalesDocumentApprover")
 
   @@index([email])
   @@index([isActive])
@@ -942,6 +947,13 @@ model SalesDocument {
   contactId         String?
   currentRevisionId String?  @unique
   status            String   @default("DRAFT")
+  approvalStatus    String   @default("DRAFT")
+  approvalSubmittedAt DateTime?
+  approvalUpdatedAt DateTime?
+  approverId        String?
+  approvalComment   String?
+  approvalSignatureKey String?
+  approvalSignatureMime String?
   ownerId           String?
   createdById       String?
   createdAt         DateTime @default(now())
@@ -952,6 +964,7 @@ model SalesDocument {
   contact         Contact?                @relation(fields: [contactId], references: [id], onDelete: SetNull)
   owner           User?                   @relation("SalesDocumentOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   createdBy       User?                   @relation("SalesDocumentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  approver        User?                   @relation("SalesDocumentApprover", fields: [approverId], references: [id], onDelete: SetNull)
   currentRevision SalesDocumentRevision?  @relation("SalesDocumentCurrentRevision", fields: [currentRevisionId], references: [id], onDelete: SetNull)
   revisions       SalesDocumentRevision[] @relation("SalesDocumentRevisions")
 
@@ -959,6 +972,7 @@ model SalesDocument {
   @@index([companyId, updatedAt])
   @@index([dealId])
   @@index([status])
+  @@index([approvalStatus])
   @@index([ownerId])
   @@index([docType, createdAt])
 }

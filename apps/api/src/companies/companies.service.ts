@@ -82,6 +82,24 @@ export class CompaniesService {
     if (parent.parentCompanyId) throw new BadRequestException("Sub-companies cannot have their own sub-companies");
   }
 
+  // Every field the accounts table and board read for one row.
+  private listSelect = {
+    id: true, accountNumber: true, name: true, industry: true, website: true, phone: true,
+    city: true, state: true, country: true, regions: true,
+    customerType: true, companySize: true, annualRevenue: true, customerSince: true,
+    parentCompanyId: true, ownerId: true, ownerName: true, createdById: true, lifecycleStage: true, marketType: true, isArchived: true,
+    accountSource: true, gstNumber: true, billingStreet: true, billingCity: true, billingState: true,
+    billingPostalCode: true, billingCountry: true, shippingStreet: true, shippingCity: true,
+    shippingState: true, shippingPostalCode: true, shippingCountry: true, shippingSameAsBilling: true,
+    createdAt: true, updatedAt: true,
+    owner: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } },
+    contacts: { select: { leadStatus: true } },
+    // The table needs to know a head office has sub-units even when none of them are
+    // on this page, so the expand control never depends on what the paging happened to
+    // include.
+    _count: { select: { subCompanies: { where: { isArchived: false } } } }
+  };
+
   private include = { owner: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } }, parentCompany: { select: { id: true, name: true } }, contacts: { take: 50, orderBy: { createdAt: "desc" as const }, select: { id: true, firstName: true, lastName: true, email: true, phone: true, title: true, department: true, roleInPurchase: true, lifecycleStage: true, leadStatus: true, owner: { select: { id: true, name: true } }, company: { select: { id: true, name: true } } } }, deals: { take: 50, select: { id: true, name: true, amount: true, stage: true, pipeline: true, priority: true, closeDate: true, contactId: true, company: { select: { id: true, name: true } }, contact: { select: { id: true, firstName: true, lastName: true } } }, orderBy: { createdAt: "desc" as const } }, subCompanies: { where: { isArchived: false }, select: { id: true, name: true, regions: true, parentCompanyId: true }, orderBy: { name: "asc" as const } } };
 
   async list(query: Record<string, string | undefined>, user: AccessUser) {
@@ -108,21 +126,52 @@ export class CompaniesService {
     ] };
     const [data, total] = await this.prisma.$transaction([this.prisma.company.findMany({
       where,
-      select: {
-        id: true, accountNumber: true, name: true, industry: true, website: true, phone: true,
-        city: true, state: true, country: true, regions: true,
-        customerType: true, companySize: true, annualRevenue: true, customerSince: true,
-        parentCompanyId: true, ownerId: true, ownerName: true, createdById: true, lifecycleStage: true, marketType: true, isArchived: true,
-        accountSource: true, gstNumber: true, billingStreet: true, billingCity: true, billingState: true,
-        billingPostalCode: true, billingCountry: true, shippingStreet: true, shippingCity: true,
-        shippingState: true, shippingPostalCode: true, shippingCountry: true, shippingSameAsBilling: true,
-        createdAt: true, updatedAt: true,
-        owner: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } }
-        , contacts: { select: { leadStatus: true } }
-      },
+      select: this.listSelect,
       orderBy: [{ [sortBy]: sortOrder }, { id: "desc" }], skip: (page - 1) * limit, take: limit
     }), this.prisma.company.count({ where })]);
-    return { data, page, limit, total, totalPages: Math.ceil(total / limit) };
+    // The table draws accounts as a two-level tree, so a page that holds one half of a
+    // link is useless on its own: a head office whose sub-unit sorted onto another page
+    // shows no sub-units at all, and a sub-unit found by search has nothing to sit under.
+    // Pull in the missing counterparts (never the pagination's own rows, and never
+    // outside what this user may see) so every row on the page can be placed.
+    const relatives = await this.hierarchyRelatives(data, ownership, archived, query.parentCompanyId);
+    return { data: [...data, ...relatives], page, limit, total, totalPages: Math.ceil(total / limit), relatedCount: relatives.length };
+  }
+
+  /**
+   * The head offices and sub-units a page of accounts needs in order to render as a
+   * tree. These are companions to the result, not results: they are left out when the
+   * caller already asked for one parent's children, and they never widen who can see
+   * what, because the caller's ownership filter is applied to them too.
+   */
+  private async hierarchyRelatives(
+    data: Array<{ id: string; parentCompanyId: string | null }>,
+    ownership: Prisma.CompanyWhereInput,
+    archived: boolean,
+    parentCompanyIdFilter?: string
+  ) {
+    if (!data.length || parentCompanyIdFilter) return [];
+    const onPage = new Set(data.map((company) => company.id));
+    const headOfficeIds = data.filter((company) => !company.parentCompanyId).map((company) => company.id);
+    const missingParentIds = Array.from(new Set(
+      data.map((company) => company.parentCompanyId).filter((id): id is string => Boolean(id) && !onPage.has(id!))
+    ));
+    if (!headOfficeIds.length && !missingParentIds.length) return [];
+    return this.prisma.company.findMany({
+      where: {
+        AND: [
+          { isArchived: archived },
+          ownership,
+          { id: { notIn: Array.from(onPage) } },
+          { OR: [
+            ...(headOfficeIds.length ? [{ parentCompanyId: { in: headOfficeIds } }] : []),
+            ...(missingParentIds.length ? [{ id: { in: missingParentIds } }] : [])
+          ] }
+        ]
+      },
+      select: this.listSelect,
+      orderBy: [{ name: "asc" as const }]
+    });
   }
 
   async findOne(id: string, user?: AccessUser) {
@@ -411,9 +460,12 @@ export class CompaniesService {
     const child = await this.findOne(subCompanyId, user);
     await this.validateParent(subCompanyId, id);
     if (id === subCompanyId) throw new BadRequestException("A company cannot be its own sub-company");
-    const sub = await this.prisma.company.findUnique({ where: { id: subCompanyId }, select: { isArchived: true, parentCompanyId: true } });
+    const sub = await this.prisma.company.findUnique({ where: { id: subCompanyId }, select: { isArchived: true, parentCompanyId: true, _count: { select: { subCompanies: true } } } });
     if (!sub || sub.isArchived) throw new BadRequestException("Archived or missing companies cannot be linked");
     if (sub.parentCompanyId) throw new BadRequestException("Company is already linked to a parent");
+    // The hierarchy is two levels deep: a company that already owns sub-units
+    // cannot itself become one.
+    if (sub._count.subCompanies) throw new BadRequestException("This company has its own sub-units and cannot become a sub-unit");
     const result = await this.prisma.company.update({ where: { id: subCompanyId }, data: { parentCompanyId: id }, include: this.include });
     await Promise.all([
       this.companyActivity.record(this.prisma, { companyId: id, actorId: user.sub, actorLabel: actorLabel(user), eventType: "COMPANY", action: "linked sub-company", sourceType: "COMPANY", sourceId: subCompanyId, sourceLabel: child.name, dedupeKey: `company:${id}:linked-sub:${subCompanyId}:${Date.now()}` }),

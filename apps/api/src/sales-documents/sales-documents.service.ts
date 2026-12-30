@@ -9,6 +9,9 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CompanyActivityService } from "../company-activity/company-activity.service";
 import { MailSendService } from "../mail/mail-send.service";
 import { AccessUser, canAccessOwner, canViewCompany, visibleOwnerIds } from "../common/access-scope";
+import { AttachmentStorageService } from "../attachments/attachment-storage.service";
+import { randomUUID } from "node:crypto";
+import { extname } from "node:path";
 import type { OutgoingAttachment } from "../mail/mail.types";
 import {
   amountInWords,
@@ -66,9 +69,19 @@ const documentInclude = {
   contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
   owner: { select: { id: true, name: true, email: true } },
   createdBy: { select: { id: true, name: true, email: true } },
+  approver: { select: { id: true, name: true, email: true } },
   currentRevision: { include: revisionInclude },
   revisions: { orderBy: { revisionNo: "desc" as const }, include: revisionInclude },
 };
+
+/**
+ * Prisma closes an interactive transaction after 5s by default, which a hosted
+ * database on the far side of a network hop can exceed on a write as small as
+ * creating a document and its first revision. These writes are a handful of
+ * statements, so a longer budget costs nothing and stops a slow round trip from
+ * failing a save outright; maxWait covers waiting for a free pooled connection.
+ */
+const TX_OPTIONS = { maxWait: 15_000, timeout: 30_000 };
 
 type RevisionWrite = Prisma.SalesDocumentRevisionUncheckedCreateInput;
 
@@ -136,6 +149,7 @@ export class SalesDocumentsService {
     private readonly prisma: PrismaService,
     private readonly companyActivity: CompanyActivityService,
     private readonly mail: MailSendService,
+    private readonly storage: AttachmentStorageService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -171,6 +185,118 @@ export class SalesDocumentsService {
       (document.createdById && owners.includes(document.createdById));
     if (!mine) await this.company(document.companyId, user);
     return document;
+  }
+
+  private requireAdmin(user: AccessUser) {
+    if (!user.roles?.some((role) => role.trim().toLowerCase() === "admin"))
+      throw new BadRequestException("Admin access required");
+  }
+
+  async submitApproval(id: string, user: AccessUser) {
+    const document = await this.document(id, user);
+    if (!["DRAFT", "REJECTED"].includes(document.approvalStatus))
+      throw new BadRequestException("This document cannot be submitted for approval");
+    // A resubmit starts a fresh cycle, so the snapshot copied on the previous
+    // approval is no longer referenced by anything and would otherwise be orphaned.
+    await this.storage.remove(document.approvalSignatureKey);
+    return this.prisma.$transaction(async (tx) => {
+      if (document.currentRevisionId)
+        await tx.salesDocumentRevision.update({
+          where: { id: document.currentRevisionId },
+          data: { isLocked: true, lockedAt: null },
+        });
+      return tx.salesDocument.update({
+        where: { id: document.id },
+        data: {
+          approvalStatus: "PENDING_APPROVAL",
+          approvalSubmittedAt: new Date(),
+          approvalUpdatedAt: new Date(),
+          approverId: null,
+          approvalComment: null,
+          approvalSignatureKey: null,
+          approvalSignatureMime: null,
+        },
+        include: documentInclude,
+      });
+    }, TX_OPTIONS);
+  }
+
+  async approve(id: string, user: AccessUser) {
+    this.requireAdmin(user);
+    const document = await this.document(id, user);
+    if (document.approvalStatus !== "PENDING_APPROVAL")
+      throw new BadRequestException("Only a pending document can be approved");
+    const approver = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+      select: { signatureImageKey: true, signatureImageMime: true },
+    });
+    if (!approver?.signatureImageKey)
+      throw new BadRequestException("Upload your signature in Admin settings before approving");
+    const snapshotKey = `approval/${document.id}/${randomUUID()}${extname(approver.signatureImageKey)}`;
+    await this.storage.copy(approver.signatureImageKey, snapshotKey);
+    return this.prisma.salesDocument.update({
+      where: { id: document.id },
+      data: {
+        approvalStatus: "APPROVED",
+        approvalUpdatedAt: new Date(),
+        approverId: user.sub,
+        approvalComment: null,
+        approvalSignatureKey: snapshotKey,
+        approvalSignatureMime: approver.signatureImageMime ?? "application/octet-stream",
+      },
+      include: documentInclude,
+    });
+  }
+
+  async reject(id: string, body: Record<string, unknown>, user: AccessUser) {
+    this.requireAdmin(user);
+    const document = await this.document(id, user);
+    if (document.approvalStatus !== "PENDING_APPROVAL")
+      throw new BadRequestException("Only a pending document can be rejected");
+    const comment = text(body.comment);
+    if (!comment)
+      throw new BadRequestException("A rejection comment is required");
+    await this.storage.remove(document.approvalSignatureKey);
+    return this.prisma.$transaction(async (tx) => {
+      if (document.currentRevisionId)
+        await tx.salesDocumentRevision.update({
+          where: { id: document.currentRevisionId },
+          data: { isLocked: false, lockedAt: null },
+        });
+      return tx.salesDocument.update({
+        where: { id: document.id },
+        data: {
+          approvalStatus: "REJECTED",
+          approvalUpdatedAt: new Date(),
+          approverId: user.sub,
+          approvalComment: comment,
+          approvalSignatureKey: null,
+          approvalSignatureMime: null,
+        },
+        include: documentInclude,
+      });
+    }, TX_OPTIONS);
+  }
+
+  async approvedSignature(id: string) {
+    const document = await this.prisma.salesDocument.findUnique({
+      where: { id },
+      select: {
+        approvalStatus: true,
+        approvalSignatureKey: true,
+        approvalSignatureMime: true,
+      },
+    });
+    if (
+      !document ||
+      document.approvalStatus !== "APPROVED" ||
+      !document.approvalSignatureKey
+    )
+      throw new NotFoundException("Approved signature not found");
+    return {
+      mime: document.approvalSignatureMime ?? "application/octet-stream",
+      stream: this.storage.read(document.approvalSignatureKey),
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -293,7 +419,10 @@ export class SalesDocumentsService {
   private assertSendable(
     revision: { buyer: Prisma.JsonValue; lineItems: Prisma.JsonValue; validityDays: number | null },
     docType: string,
+    approvalStatus: string,
   ) {
+    if (approvalStatus !== "APPROVED")
+      throw new BadRequestException("This document must be approved by an admin before sending");
     const buyer = (revision.buyer ?? {}) as Record<string, unknown>;
     if (!text(buyer.companyName))
       throw new BadRequestException("The buyer's company name is required before sending");
@@ -332,6 +461,7 @@ export class SalesDocumentsService {
         ...(query.dealId ? [{ dealId: query.dealId }] : []),
         ...(docType ? [{ docType }] : []),
         ...(query.status ? [{ status: query.status }] : []),
+        ...(query.approvalStatus ? [{ approvalStatus: query.approvalStatus }] : []),
         ...(search
           ? [
               {
@@ -507,7 +637,7 @@ export class SalesDocumentsService {
     if (docType === "PROFORMA" && fields.againstQuoteNo)
       await this.assertQuoteExists(fields.againstQuoteNo);
 
-    const document = await this.prisma.$transaction(async (tx) => {
+    const documentId = await this.prisma.$transaction(async (tx) => {
       const docNumber = await this.nextNumber(tx, docType, fields.documentDate);
       const created = await tx.salesDocument.create({
         data: {
@@ -524,13 +654,14 @@ export class SalesDocumentsService {
       const revision = await tx.salesDocumentRevision.create({
         data: { ...fields, documentId: created.id, revisionNo: 0, createdById: user.sub },
       });
-      return tx.salesDocument.update({
+      await tx.salesDocument.update({
         where: { id: created.id },
         data: { currentRevisionId: revision.id },
-        include: documentInclude,
       });
-    });
+      return created.id;
+    }, TX_OPTIONS);
 
+    const document = await this.document(documentId, user);
     await this.recordActivity(document, user, "created", "Draft created", `created:0`);
     return document;
   }
@@ -588,7 +719,7 @@ export class SalesDocumentsService {
     const source = document.revisions[0];
     if (!source) throw new NotFoundException("Revision not found");
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       const {
         id: _id,
         documentId: _documentId,
@@ -617,13 +748,13 @@ export class SalesDocumentsService {
           createdById: user.sub,
         },
       });
-      return tx.salesDocument.update({
+      await tx.salesDocument.update({
         where: { id: document.id },
         data: { currentRevisionId: revision.id, status: "REVISED" },
-        include: documentInclude,
       });
-    });
+    }, TX_OPTIONS);
 
+    const updated = await this.document(id, user);
     const revisionNo = updated.currentRevision?.revisionNo ?? 0;
     await this.recordActivity(
       updated,
@@ -653,7 +784,7 @@ export class SalesDocumentsService {
     const document = await this.document(id, user);
     const revision = document.revisions.find((item) => item.id === revisionId);
     if (!revision) throw new NotFoundException("Revision not found");
-    this.assertSendable(revision, document.docType);
+    this.assertSendable(revision, document.docType, document.approvalStatus);
 
     const subject =
       payload.subject?.trim() ||
@@ -694,7 +825,7 @@ export class SalesDocumentsService {
       });
       await tx.salesDocument.update({ where: { id: document.id }, data: { status: "SENT" } });
       return created;
-    });
+    }, TX_OPTIONS);
 
     const fresh = await this.document(id, user);
     await this.recordActivity(
@@ -713,7 +844,7 @@ export class SalesDocumentsService {
     const document = await this.document(id, user);
     const revision = document.revisions.find((item) => item.id === revisionId);
     if (!revision) throw new NotFoundException("Revision not found");
-    this.assertSendable(revision, document.docType);
+    this.assertSendable(revision, document.docType, document.approvalStatus);
 
     const recipients = String(body.to ?? "")
       .split(/[,;]/)
@@ -742,7 +873,7 @@ export class SalesDocumentsService {
       });
       await tx.salesDocument.update({ where: { id: document.id }, data: { status: "SENT" } });
       return created;
-    });
+    }, TX_OPTIONS);
 
     const fresh = await this.document(id, user);
     await this.recordActivity(

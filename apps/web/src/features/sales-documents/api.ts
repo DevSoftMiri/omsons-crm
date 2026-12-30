@@ -69,6 +69,27 @@ export const setDocumentStatus = (id: string, status: string, note?: string) =>
     body: JSON.stringify({ status, note }),
   });
 
+export const submitForApproval = (id: string) =>
+  request<SalesDocument>(
+    `/sales-documents/${encodeURIComponent(id)}/submit-approval`,
+    { method: "POST" },
+  );
+
+export const approveDocument = (id: string) =>
+  request<SalesDocument>(
+    `/sales-documents/${encodeURIComponent(id)}/approve`,
+    { method: "POST" },
+  );
+
+export const rejectDocument = (id: string, comment: string) =>
+  request<SalesDocument>(
+    `/sales-documents/${encodeURIComponent(id)}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ comment }),
+    },
+  );
+
 export const convertToProforma = (id: string, body: Record<string, unknown> = {}) =>
   request<SalesDocument>(`/sales-documents/${encodeURIComponent(id)}/convert`, {
     method: "POST",
@@ -142,6 +163,7 @@ export type CatalogueVariant = {
   sku: string;
   name: string;
   specsText: string | null;
+  specs?: { hsCode?: string } | null;
   pack: number | null;
   price: string | number | null;
   inStock?: boolean;

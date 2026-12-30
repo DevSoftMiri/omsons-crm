@@ -46,7 +46,7 @@ import {
 } from 'lucide-react';
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { SortMenu, type SortDirection } from '@/components/ui/sort-menu';
 import { sortRecords } from '@/components/ui/sort-records';
 import { useAuth } from '@/features/auth/auth-provider';
@@ -297,8 +297,10 @@ const dealMatchesFilter = (
 
 export function DealsPage() {
   const { user } = useAuth();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const companyId = searchParams.get('companyId') ?? '';
+  const createParam = searchParams.get('create') === '1';
   const [dealScope, setDealScope] = useState<'all' | 'mine'>('all');
   const [loadedContext, setLoadedContext] = useState('');
   const [dealsError, setDealsError] = useState('');
@@ -338,6 +340,23 @@ export function DealsPage() {
   const [dealSearch, setDealSearch] = useState('');
   const [pipelineManagerOpen, setPipelineManagerOpen] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
+
+  useEffect(() => {
+    if (!createParam) return;
+    setSelectedCompanyId(companyId);
+    setCreateOpen(true);
+  }, [createParam, companyId]);
+
+  const closeCreate = useCallback(() => {
+    setCreateError('');
+    setCreateOpen(false);
+    if (createParam)
+      router.replace(
+        companyId
+          ? `/deals?companyId=${encodeURIComponent(companyId)}`
+          : '/deals',
+      );
+  }, [createParam, companyId, router]);
 
   const selectedPipeline = (Array.isArray(pipelines) ? pipelines : []).find(
     (item) => item.id === selectedPipelineId,
@@ -1062,10 +1081,7 @@ export function DealsPage() {
           pipeline={selectedPipeline}
           pipelines={pipelines}
           onPipelineChange={(id) => setSelectedPipelineId(id)}
-          onCancel={() => {
-            setCreateError('');
-            setCreateOpen(false);
-          }}
+          onCancel={closeCreate}
           onCreate={async (
             lineItems,
             pipelineId,
@@ -1109,7 +1125,7 @@ export function DealsPage() {
               setDealAmount('');
               setDealCurrency(DEFAULT_CURRENCY);
               setSelectedContactId('');
-              if (!createAnother) setCreateOpen(false);
+              if (!createAnother) closeCreate();
             } catch (error) {
               setCreateError(
                 error instanceof Error
@@ -1221,7 +1237,7 @@ export function DealsPage() {
   );
 }
 
-function CreateDealModal({
+export function CreateDealModal({
   dealName,
   setDealName,
   dealAmount,

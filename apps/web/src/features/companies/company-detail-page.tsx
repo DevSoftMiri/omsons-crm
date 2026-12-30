@@ -15,8 +15,8 @@ import { LogCallModal, callOutcomes } from "@/features/calls/log-call-modal";
 import { LogEmailModal, emailStatuses, type EmailContactOption } from "@/features/emails/log-email-modal";
 import { ComposeEmailModal } from "@/features/emails/compose-email-modal";
 import { Toast, type ToastMessage } from "@/components/ui/toast";
-import { currencyOptionLabel, DEFAULT_CURRENCY, MAJOR_CURRENCIES } from "@/lib/currency";
 import { DocumentsWorkspace } from "@/features/sales-documents/documents-workspace";
+import { CreateDealModal } from "@/features/deals/deals-page";
 import { currentLocalDateTimeInput, localDateTimeToIso, toLocalDateTimeInput } from "@/lib/date-time";
 import {
   Bot,
@@ -88,7 +88,7 @@ type CompanyTask = { id: string; title: string; companyId: string; status?: "TOD
 type EmailAttachment = { id: string; filename: string; mimeType: string; size: number; inline?: boolean };
 type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; fromAddress?: string | null; body?: string | null; bodyHtml?: string | null; errorMessage?: string | null; attachments?: EmailAttachment[]; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null; actor?: { id: string; name?: string | null; email?: string | null } | null };
 type CompanyCall = { id: string; contactId?: string | null; outcome: string; direction: string; activityAt: string; notes?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
-type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
+type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; isArchived?: boolean; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
 
 const _info = [
   ["Account owner", "No owner", UserRound],
@@ -234,6 +234,22 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     }
   };
   useEffect(() => { if (activeTab !== "Activities" && company) return; void loadCompany().catch(() => { setError("Unable to load company hierarchy"); setOverviewLoading(false); }); }, [companyId, activeTab]);
+  // The hierarchy controls (sub-unit picker, sibling switcher) need every account,
+  // not just this one. The detail fetch stopped loading the list when it was made
+  // conditional, which left those controls empty; this keeps them filled without
+  // blocking the account itself.
+  useEffect(() => {
+    let active = true;
+    void fetch(`${API_URL}/companies?limit=200`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" })
+      .then(async (response) => response.ok ? await response.json() as { data?: CompanyRecord[] } | CompanyRecord[] : null)
+      .then((payload) => {
+        if (!active || !payload) return;
+        const records = Array.isArray(payload) ? payload : payload.data ?? [];
+        setCompanies(records);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [companyId]);
   // The Overview dashboard loads once per account, once per visit to the tab, and once per explicit refresh.
   useEffect(() => { if (activeTab === "Overview" && company?.id) void loadOverview(company.id); }, [activeTab, company?.id, overviewToken]);
   const refreshOverview = async () => {
@@ -436,6 +452,9 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
 }
 
 function CompanyHierarchy({ company, companies, newRegion, selectedSubCompany, setNewRegion, setSelectedSubCompany, onRefresh, error }: { company: CompanyRecord | null; companies: CompanyRecord[]; newRegion: string; selectedSubCompany: string; setNewRegion: (value: string) => void; setSelectedSubCompany: (value: string) => void; onRefresh: () => Promise<void>; error: string }) {
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState("");
+  const [selectedHeadOffice, setSelectedHeadOffice] = useState("");
   const updateRegions = async (regions: string[]) => {
     if (!company) return;
     await fetch(`${API_URL}/companies/${company.id}`, { method: "PATCH", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ name: company.name, regions }) });
@@ -446,22 +465,100 @@ function CompanyHierarchy({ company, companies, newRegion, selectedSubCompany, s
     if (region && company && !company.regions.includes(region)) { setNewRegion(""); await updateRegions([...company.regions, region]); }
   };
   const addSubCompany = async () => {
-    if (!company || !selectedSubCompany) return;
-    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${selectedSubCompany}`, { method: "POST", headers: createHeaders(createIdempotencyKey()) });
-    setSelectedSubCompany(""); await onRefresh();
+    if (!company || !selectedSubCompany || linking) return;
+    setLinking(true);
+    setLinkError("");
+    try {
+      const response = await fetch(`${API_URL}/companies/${company.id}/sub-companies/${selectedSubCompany}`, { method: "POST", headers: createHeaders(createIdempotencyKey()) });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+        throw new Error([payload?.message].flat().filter(Boolean).join(", ") || "Unable to link this sub-unit");
+      }
+      setSelectedSubCompany("");
+      await onRefresh();
+    } catch (caught) {
+      setLinkError(caught instanceof Error ? caught.message : "Unable to link this sub-unit");
+    } finally {
+      setLinking(false);
+    }
+  };
+  // The sub-unit side of the same link: attach this account to a head office, or
+  // detach it, without having to open the head office first.
+  const setHeadOffice = async () => {
+    if (!company || !selectedHeadOffice || linking) return;
+    setLinking(true);
+    setLinkError("");
+    try {
+      const response = await fetch(`${API_URL}/companies/${selectedHeadOffice}/sub-companies/${company.id}`, { method: "POST", headers: createHeaders(createIdempotencyKey()) });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+        throw new Error([payload?.message].flat().filter(Boolean).join(", ") || "Unable to link this account to a head office");
+      }
+      setSelectedHeadOffice("");
+      await onRefresh();
+    } catch (caught) {
+      setLinkError(caught instanceof Error ? caught.message : "Unable to link this account to a head office");
+    } finally {
+      setLinking(false);
+    }
+  };
+  const clearHeadOffice = async () => {
+    if (!company?.parentCompanyId || linking) return;
+    if (!window.confirm("Detach this account from its head office?")) return;
+    setLinking(true);
+    setLinkError("");
+    try {
+      const response = await fetch(`${API_URL}/companies/${company.parentCompanyId}/sub-companies/${company.id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+        throw new Error([payload?.message].flat().filter(Boolean).join(", ") || "Unable to detach this account");
+      }
+      await onRefresh();
+    } catch (caught) {
+      setLinkError(caught instanceof Error ? caught.message : "Unable to detach this account");
+    } finally {
+      setLinking(false);
+    }
   };
   const removeSubCompany = async (id: string) => {
     if (!company || !window.confirm("Unlink this sub-unit?")) return;
-    await fetch(`${API_URL}/companies/${company.id}/sub-companies/${id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) });
+    setLinkError("");
+    const response = await fetch(`${API_URL}/companies/${company.id}/sub-companies/${id}`, { method: "DELETE", headers: createHeaders(createIdempotencyKey()) });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { message?: string | string[] } | null;
+      setLinkError([payload?.message].flat().filter(Boolean).join(", ") || "Unable to unlink this sub-unit");
+      return;
+    }
     await onRefresh();
   };
   if (!company) return error ? <PlaceholderTab title={error} /> : <DetailLoadingSkeleton label="Loading account" />;
-  const options = companies.filter((item) => item.id !== company.id && !item.parentCompanyId);
+  // Only active head offices can become a sub-unit, and a sub-unit never nests further.
+  const isSubUnit = Boolean(company.parentCompanyId);
+  const options = companies.filter((item) => item.id !== company.id && !item.parentCompanyId && !item.isArchived && !company.subCompanies.some((sub) => sub.id === item.id));
+  const headOfficeOptions = options;
   return <div className="space-y-4 rounded-xl border border-[#dbe4ed] bg-white p-5">
     <div><h2 className="text-lg font-bold text-[#213343]">Company hierarchy</h2><p className="text-sm text-[#516f90]">Manage direct sub-units without rolling up their records.</p></div>
-    {company.parentCompany ? <p className="rounded-md bg-[#f7f9fb] px-3 py-2 text-sm">Head Office: <Link className="font-semibold text-[#007a8a]" href={`/companies/${company.parentCompany.id}`}>{company.parentCompany.name}</Link></p> : null}
+    {isSubUnit
+      ? <div className="flex flex-wrap items-center gap-3 rounded-md bg-[#f7f9fb] px-3 py-2 text-sm">
+          <span>Head Office: <Link className="font-semibold text-[#007a8a]" href={`/companies/${company.parentCompany?.id ?? company.parentCompanyId}`}>{company.parentCompany?.name ?? "View head office"}</Link></span>
+          <button className="rounded-md border border-[#b42318] px-3 py-1.5 text-xs font-semibold text-[#b42318] disabled:opacity-50" type="button" disabled={linking} onClick={() => void clearHeadOffice()}>Detach from head office</button>
+        </div>
+      : company.subCompanies.length
+        ? null
+        : <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#f7f9fb] px-3 py-2 text-sm">
+            <span className="font-semibold text-[#213343]">Head Office</span>
+            <select className="rounded-md border border-[#9fb3c8] px-3 py-2 text-sm" value={selectedHeadOffice} onChange={(event) => { setSelectedHeadOffice(event.target.value); setLinkError(""); }}><option value="">{headOfficeOptions.length ? "Not a sub-unit - select a head office" : "No head office available"}</option>{headOfficeOptions.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select>
+            <button className="rounded-md bg-[#006b70] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={!selectedHeadOffice || linking} onClick={() => void setHeadOffice()}>{linking ? "Linking..." : "Make this a sub-unit"}</button>
+          </div>}
     <div className="flex flex-wrap gap-2">{company.subCompanies.length ? company.subCompanies.map((sub) => <span className="inline-flex items-center gap-2 rounded-full bg-[#eef6f6] px-3 py-1.5 text-sm" key={sub.id}><Link className="font-semibold text-[#007a8a]" href={`/companies/${sub.id}`}>{sub.name}</Link><button type="button" aria-label={`Unlink ${sub.name}`} onClick={() => void removeSubCompany(sub.id)}><Trash2 className="h-3.5 w-3.5 text-[#b42318]" /></button></span>) : <span className="text-sm text-[#516f90]">No sub-units yet.</span>}</div>
-    <div className="flex flex-wrap gap-2"><select className="rounded-md border border-[#9fb3c8] px-3 py-2 text-sm" value={selectedSubCompany} onChange={(event) => setSelectedSubCompany(event.target.value)}><option value="">Select existing company</option>{options.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><button className="rounded-md bg-[#006b70] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={() => void addSubCompany()}>Add sub-unit</button></div>
+    {isSubUnit
+      ? <p className="rounded-md border border-[#dbe4ed] bg-[#f7f9fb] px-3 py-2 text-sm text-[#516f90]">This account is a sub-unit, so it cannot hold sub-units of its own. Manage the structure from its head office.</p>
+      : <div className="flex flex-wrap items-center gap-2">
+          <select className="rounded-md border border-[#9fb3c8] px-3 py-2 text-sm" value={selectedSubCompany} onChange={(event) => { setSelectedSubCompany(event.target.value); setLinkError(""); }}><option value="">{options.length ? "Select existing company" : "No unlinked head offices available"}</option>{options.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select>
+          <button className="rounded-md bg-[#006b70] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={!selectedSubCompany || linking} onClick={() => void addSubCompany()}>{linking ? "Linking..." : "Add sub-unit"}</button>
+          <Link className="rounded-md border border-[#006b70] px-4 py-2 text-sm font-semibold text-[#006b70]" href={`/companies/new?parentCompanyId=${encodeURIComponent(company.id)}`}>Create new sub-unit</Link>
+        </div>}
+    {linkError ? <p className="rounded-md bg-[#fff1f0] px-3 py-2 text-sm font-semibold text-[#b42318]">{linkError}</p> : null}
     <div className="border-t border-[#dbe4ed] pt-4"><h3 className="font-bold text-[#213343]">Regions</h3><div className="mt-2 flex flex-wrap gap-2">{company.regions.map((region) => <span className="inline-flex items-center gap-2 rounded-full bg-[#fff1eb] px-3 py-1.5 text-sm" key={region}>{region}<button type="button" onClick={() => void updateRegions(company.regions.filter((item) => item !== region))} aria-label={`Remove ${region}`}>&times;</button></span>)}</div><div className="mt-3 flex gap-2"><input className="rounded-md border border-[#9fb3c8] px-3 py-2 text-sm" placeholder="Add region" value={newRegion} onChange={(event) => setNewRegion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void addRegion(); }} /><button className="rounded-md border border-[#006b70] px-4 py-2 text-sm font-semibold text-[#006b70]" type="button" onClick={() => void addRegion()}>Add region</button></div></div>
   </div>;
 }
@@ -484,34 +581,171 @@ function CompanyContactModal({ companyId, currentContacts, onClose, onSaved }: {
   return <div className="fixed inset-0 z-[90] grid place-items-center bg-[#111827]/45 p-4"><div className="max-h-[90vh] w-full max-w-[680px] overflow-auto rounded-xl bg-white shadow-2xl"><div className="flex items-center justify-between border-b border-[#dbe4ed] px-6 py-4"><h2 className="text-xl font-bold">{tab === "new" ? "Create new Contact" : "Add existing Contact"}</h2><button className="grid h-9 w-9 place-items-center rounded-md text-[#516f90] transition hover:bg-[#f1f5f9] hover:text-[#213343]" type="button" onClick={onClose} aria-label="Close"><X className="h-5 w-5" aria-hidden="true" /></button></div><div className="grid grid-cols-2 border-b border-[#dbe4ed] text-center font-semibold"><button className={`border-b-4 px-4 py-3 ${tab === "new" ? "border-[#333]" : "border-transparent"}`} type="button" onClick={() => { setTab("new"); setError(""); }}>Create new</button><button className={`border-b-4 px-4 py-3 ${tab === "existing" ? "border-[#333]" : "border-transparent"}`} type="button" onClick={() => { setTab("existing"); setError(""); }}>Add existing</button></div>{error ? <p className="mx-6 mt-4 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">{error}</p> : null}{tab === "new" ? <form className="grid gap-4 p-6 sm:grid-cols-2" onSubmit={create}>{(["email", "firstName", "lastName", "owner", "title", "department", "roleInPurchase", "phone"] as const).map((field) => <label className="grid gap-1 text-sm font-semibold" key={field}>{field === "owner" ? "Contact owner" : field === "title" ? "Job title" : field === "firstName" ? "First name" : field === "lastName" ? "Last name" : field === "phone" ? "Phone number" : field === "department" ? "Department" : field === "roleInPurchase" ? "Role in purchase" : "Email"}<input className="rounded-md border border-[#cbd6e2] px-3 py-2 font-normal" required={field === "email" || field === "firstName"} type={field === "email" ? "email" : "text"} value={form[field]} onChange={(event) => update(field, event.target.value)} /></label>)}<label className="grid gap-1 text-sm font-semibold">Lifecycle stage<select className="rounded-md border border-[#cbd6e2] px-3 py-2 font-normal" value={form.lifecycleStage} onChange={(event) => update("lifecycleStage", event.target.value)}><option value="">Select stage</option><option>Subscriber</option><option>Lead</option><option>Customer</option></select></label><label className="relative grid gap-1 text-sm font-semibold">Lead status<button className="flex w-full items-center justify-between rounded-md border border-[#cbd6e2] px-4 py-3 text-left font-normal" type="button" onClick={() => setStatusOpen((open) => !open)}><span className={leadStatuses.find(([status]) => status === form.leadStatus)?.[1] ?? "text-[#516f90]"}>{form.leadStatus || "Select status"}</span><ChevronDown className="h-4 w-4 text-[#516f90]" aria-hidden="true" /></button>{statusOpen ? <div className="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-48 overflow-y-auto overscroll-contain rounded-md border border-[#cbd6e2] bg-white p-1 shadow-lg">{leadStatuses.map(([status, color]) => <button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-[#f7f9fb]" type="button" key={status} onClick={() => { update("leadStatus", status); setStatusOpen(false); }}><span className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${color}`}>{status}</span></button>)}</div> : null}</label><div className="flex justify-end gap-2 sm:col-span-2"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-4 py-2 font-semibold text-white" disabled={saving} type="submit">{saving ? "Creating..." : "Create"}</button></div></form> : <div className="p-6"><input className="mb-4 w-full rounded-full border-2 border-[#1473e6] px-4 py-3" placeholder="Search Contacts" value={search} onChange={(event) => setSearch(event.target.value)} />{loadingContacts ? <p className="py-6 text-center text-sm text-[#516f90]">Loading contacts...</p> : available.length ? available.map((contact) => <label className="flex items-center gap-3 border-b py-3" key={contact.id}><input type="checkbox" disabled={linkingIds.has(contact.id)} onChange={() => void addExisting(contact.id)} /><span>{contact.firstName} {contact.lastName ?? ""} ({contact.email || "No email"}){contact.company?.name ? ` €” ${contact.company.name}` : ""}</span></label>) : <p className="py-6 text-center text-sm text-[#516f90]">No existing contacts available.</p>}</div>}</div></div>;
 }
 
-function CreateDealModal({ company, onClose, onSaved }: { company: CompanyRecord; onClose: () => void; onSaved: () => Promise<void> }) {
-  const { user: currentUser } = useAuth();
-  // A new deal follows the account owner; with no account owner it lands on
-  // whoever is creating it. The field used to show a hardcoded name.
-  const dealOwnerName = company.owner?.name || company.ownerName || currentUser?.name || "Unassigned";
-  const [form, setForm] = useState({ name: "", amount: "", currency: DEFAULT_CURRENCY, closeDate: "", stage: "Appointment Scheduled", priority: "MEDIUM", contactId: "", dealType: "" });
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const update = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const response = await fetch(`${API_URL}/deals`, { method: "POST", headers: createHeaders(createIdempotencyKey()), body: JSON.stringify({ name: form.name.trim(), amount: form.amount || null, currency: form.currency, closeDate: form.closeDate || null, stage: form.stage, priority: form.priority, dealType: form.dealType || null, contactId: form.contactId || null, companyId: company.id, pipeline: "Sales Pipeline" }) });
-      const payload = await response.json().catch(() => null) as { message?: string } | null;
-      if (!response.ok) throw new Error(payload?.message || "Unable to create deal");
-      await onSaved();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create deal");
-    } finally {
-      setSaving(false);
-    }
-  };
-  const input = "h-10 w-full rounded-lg border border-[#b8c5d1] bg-white px-3 text-sm outline-none focus:border-[#005c5f]";
-  const field = (label: string, children: React.ReactNode, full = false) => <label className={`block min-w-0 text-sm font-semibold text-[#213343] ${full ? "sm:col-span-2" : ""}`}><span className="mb-1.5 block">{label}</span>{children}</label>;
-  return <div className="fixed inset-0 z-[90] flex h-dvh items-center justify-center overflow-hidden bg-[#111827]/45 p-2 sm:p-4" onMouseDown={onClose} role="dialog" aria-modal="true"><form className="flex max-h-[calc(100dvh-1rem)] w-full max-w-3xl min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]" onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}><div className="flex shrink-0 items-center justify-between border-b border-[#dbe4ed] px-4 py-3 sm:px-6 sm:py-4"><h2 className="text-xl font-semibold">Create Deal</h2><button className="rounded-md px-2 text-2xl leading-none text-[#516f90] hover:bg-[#f1f5f9]" type="button" onClick={onClose} aria-label="Close create deal form"><X className="h-5 w-5" aria-hidden="true" /></button></div><div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5"><div className="grid min-w-0 gap-4 sm:grid-cols-2">{field("Lead name", <input className={input} required value={form.name} onChange={(event) => update("name", event.target.value)} />, true)}{field("Account", <input className={`${input} bg-[#f7f9fb]`} value={company.name} readOnly />, true)}{field("Pipeline", <select className={input} value="Sales Pipeline" disabled><option>Sales Pipeline</option></select>)}{field("Lead stage", <select className={input} value={form.stage} onChange={(event) => update("stage", event.target.value)}><option>Appointment Scheduled</option><option>Presentation Scheduled</option><option>Decision Maker Bought-In</option><option>Contract Sent</option><option>Closed Won</option><option>Closed Lost</option></select>)}{field("Currency", <select className={input} value={form.currency} onChange={(event) => update("currency", event.target.value)}>{MAJOR_CURRENCIES.map((entry) => <option key={entry.code} value={entry.code}>{currencyOptionLabel(entry)}</option>)}</select>)}{field("Amount", <input className={input} type="number" min="0" value={form.amount} onChange={(event) => update("amount", event.target.value)} />)}{field("Close date", <input className={input} type="date" value={form.closeDate} onChange={(event) => update("closeDate", event.target.value)} />)}{field("Lead owner", <input className={`${input} bg-[#f7f9fb]`} value={dealOwnerName} readOnly />)}{field("Lead type", <select className={input} value={form.dealType} onChange={(event) => update("dealType", event.target.value)}><option value="">Select deal type</option><option>New Business</option><option>Existing Business</option></select>)}{field("Priority", <select className={input} value={form.priority} onChange={(event) => update("priority", event.target.value)}><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="URGENT">Urgent</option></select>)}{field("Contact", <select className={input} value={form.contactId} onChange={(event) => update("contactId", event.target.value)}><option value="">No contact</option>{company.contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.firstName} {contact.lastName ?? ""}</option>)}</select>)}{error ? <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 sm:col-span-2">{error}</p> : null}</div></div><div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[#dbe4ed] px-4 py-4 sm:px-6"><button className="rounded-md border px-4 py-2" type="button" onClick={onClose}>Cancel</button><button className="rounded-md bg-[#006b70] px-5 py-2 font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? "Creating..." : "Create"}</button></div></form></div>;
+type CompanyPipeline = {
+  id: string;
+  name: string;
+  stages: Array<{
+    id: string;
+    name: string;
+    description?: string | null;
+    order: number;
+    color?: string | null;
+    probability?: number | null;
+  }>;
+};
+
+function CompanyCreateDealModal({
+  company,
+  onClose,
+  onSaved,
+}: {
+  company: CompanyRecord;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const { user } = useAuth();
+  const [dealName, setDealName] = useState("");
+  const [dealAmount, setDealAmount] = useState("");
+  const [dealCurrency, setDealCurrency] = useState("INR");
+  const [companies, setCompanies] = useState<CompanyRecord[]>([]);
+  const [companiesLoading, setCompaniesLoading] = useState(true);
+  const [companiesError, setCompaniesError] = useState("");
+  const [selectedCompanyId, setSelectedCompanyId] = useState(company.id);
+  const [selectedContactId, setSelectedContactId] = useState("");
+  const [pipelines, setPipelines] = useState<CompanyPipeline[]>([]);
+  const [selectedPipelineId, setSelectedPipelineId] = useState("");
+  const [createError, setCreateError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      fetch(`${API_URL}/companies?limit=100`, {
+        headers: createHeaders(createIdempotencyKey()),
+        cache: "no-store",
+      }).then(async (response) => {
+        const payload = await response.json().catch(() => null) as
+          | { data?: CompanyRecord[] }
+          | CompanyRecord[]
+          | null;
+        if (!response.ok) throw new Error("Unable to load companies");
+        return Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.data)
+            ? payload.data
+            : [];
+      }),
+      fetch(`${API_URL}/pipelines`, {
+        headers: createHeaders(createIdempotencyKey()),
+        cache: "no-store",
+      }).then(async (response) => {
+        const payload = await response.json().catch(() => null) as
+          | CompanyPipeline[]
+          | null;
+        if (!response.ok) throw new Error("Unable to load pipelines");
+        return Array.isArray(payload) ? payload : [];
+      }),
+    ])
+      .then(([companyRecords, pipelineRecords]) => {
+        if (!active) return;
+        const allCompanies =
+          companyRecords.some((item) => item.id === company.id)
+            ? companyRecords
+            : [company, ...companyRecords];
+        setCompanies(allCompanies);
+        setPipelines(pipelineRecords);
+        setSelectedPipelineId((current) =>
+          pipelineRecords.some((item) => item.id === current)
+            ? current
+            : pipelineRecords[0]?.id ?? "",
+        );
+      })
+      .catch((caught) => {
+        if (!active) return;
+        setCompanies([company]);
+        setCompaniesError(
+          caught instanceof Error ? caught.message : "Unable to load form data",
+        );
+      })
+      .finally(() => {
+        if (active) setCompaniesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [company]);
+
+  const selectedPipeline = pipelines.find(
+    (item) => item.id === selectedPipelineId,
+  );
+
+  return (
+    <CreateDealModal
+      error={createError}
+      dealName={dealName}
+      setDealName={setDealName}
+      dealAmount={dealAmount}
+      setDealAmount={setDealAmount}
+      dealCurrency={dealCurrency}
+      setDealCurrency={setDealCurrency}
+      companies={companies}
+      companiesLoading={companiesLoading}
+      companiesError={companiesError}
+      currentUserName={user?.name ?? ""}
+      selectedCompanyId={selectedCompanyId}
+      setSelectedCompanyId={setSelectedCompanyId}
+      selectedContactId={selectedContactId}
+      setSelectedContactId={setSelectedContactId}
+      pipeline={selectedPipeline}
+      pipelines={pipelines}
+      onPipelineChange={setSelectedPipelineId}
+      onCancel={onClose}
+      onCreate={async (
+        lineItems,
+        pipelineId,
+        stageId,
+        companyId,
+        closeDate,
+      ) => {
+        if (!dealName.trim()) return;
+        try {
+          const lineItemsTotal = lineItems.reduce(
+            (total, item) => total + item.total,
+            0,
+          );
+          const response = await fetch(`${API_URL}/deals`, {
+            method: "POST",
+            headers: createHeaders(createIdempotencyKey()),
+            body: JSON.stringify({
+              name: dealName.trim(),
+              amount:
+                lineItems.length > 0
+                  ? lineItemsTotal
+                  : dealAmount === ""
+                    ? null
+                    : Number(dealAmount),
+              currency: dealCurrency,
+              lineItems,
+              pipelineId,
+              stageId,
+              companyId,
+              closeDate,
+              contactId: selectedContactId || null,
+            }),
+          });
+          const payload = await response.json().catch(() => null) as
+            | { message?: string }
+            | null;
+          if (!response.ok)
+            throw new Error(payload?.message || "Unable to create deal");
+          await onSaved();
+        } catch (caught) {
+          setCreateError(
+            caught instanceof Error ? caught.message : "Unable to create deal",
+          );
+        }
+      }}
+    />
+  );
 }
 
 function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, dealsLoading, dealsError, showToast }: { company: CompanyRecord | null; onRefresh: () => Promise<void>; collapsedSections: Record<string, boolean>; toggleSection: (title: string) => void; dealsLoading: boolean; dealsError: string; showToast: (text: string, tone?: ToastMessage["tone"]) => void }) {
@@ -594,7 +828,7 @@ function RelatedPanels({ company, onRefresh, collapsedSections, toggleSection, d
               </div>}
               {company ? <Link className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-[#007a8a]" href={`/deals?companyId=${encodeURIComponent(company.id)}`}>View all associated Leads <ExternalLink className="h-4 w-4" /></Link> : null}
             </CollapsiblePanel>
-            {dealModal && company ? <CreateDealModal company={company} onClose={() => setDealModal(false)} onSaved={async () => { setDealModal(false); await onRefresh(); }} /> : null}
+            {dealModal && company ? <CompanyCreateDealModal company={company} onClose={() => setDealModal(false)} onSaved={async () => { setDealModal(false); await onRefresh(); }} /> : null}
 
             <CollapsiblePanel
               title="Tickets (0)"
@@ -1059,7 +1293,11 @@ function OverviewWorkspace({
     { label: "Add note", icon: <MessageSquarePlus className="h-4 w-4" />, run: onOpenNote },
     { label: "Create task", icon: <Target className="h-4 w-4" />, run: onOpenTask },
     { label: "Schedule meeting", icon: <CalendarDays className="h-4 w-4" />, run: onOpenMeeting },
-    { label: "Create deal", icon: <BriefcaseBusiness className="h-4 w-4" />, run: () => setDealModal(true) },
+    {
+      label: "Create deal",
+      icon: <BriefcaseBusiness className="h-4 w-4" />,
+      run: () => setDealModal(true),
+    },
     { label: "Add contact", icon: <UsersRound className="h-4 w-4" />, run: () => setContactModal(true) },
     { label: "Log call", icon: <Phone className="h-4 w-4" />, run: onOpenCall }
   ];
@@ -1310,7 +1548,7 @@ function OverviewWorkspace({
         </aside>
       </div>
 
-      {dealModal ? <CreateDealModal company={company} onClose={() => setDealModal(false)} onSaved={async () => { setDealModal(false); await onRefresh(); }} /> : null}
+      {dealModal ? <CompanyCreateDealModal company={company} onClose={() => setDealModal(false)} onSaved={async () => { setDealModal(false); await onRefresh(); }} /> : null}
       {contactModal ? <CompanyContactModal companyId={company.id} currentContacts={company.contacts} onClose={() => setContactModal(false)} onSaved={async () => { setContactModal(false); await onRefresh(); }} /> : null}
     </section>
   );

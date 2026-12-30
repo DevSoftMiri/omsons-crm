@@ -28,6 +28,7 @@
     "contacts:delete-all": "node prisma/delete-all-contacts.js",
     "test:attachments": "tsx --test test/attachment-storage.test.ts",
     "test:sales-documents": "tsx --test test/sales-documents.test.ts",
+    "test:admin-images": "tsx --test test/admin-images.test.ts",
     "test:catalogue": "tsx --tsconfig tsconfig.json --test test/catalogue-import.test.ts"
   },
   "dependencies": {

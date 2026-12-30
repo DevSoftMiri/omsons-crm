@@ -11,7 +11,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Paperclip, Send, X } from "lucide-react";
 import { DocumentTemplate } from "./document-template";
-import { logSend, sendDocument } from "./api";
+import { API_URL, logSend, sendDocument } from "./api";
 import type { DocType } from "./document-math";
 import type { DocumentRevision, SalesDocument } from "./types";
 
@@ -240,6 +240,11 @@ export function SendDialog({
             docType={salesDocument.docType as DocType}
             docNumber={salesDocument.docNumber}
             revision={revision}
+            approvalSignatureUrl={
+              salesDocument.approvalStatus === "APPROVED"
+                ? `${API_URL}/sales-documents/${salesDocument.id}/approval-signature`
+                : undefined
+            }
           />
         </div>
       </div>

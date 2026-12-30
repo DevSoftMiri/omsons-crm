@@ -80,6 +80,11 @@ export type SalesDocument = {
   docType: DocType;
   docNumber: string;
   status: DocStatus;
+  approvalStatus: "DRAFT" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  approvalSubmittedAt: string | null;
+  approvalUpdatedAt: string | null;
+  approvalComment: string | null;
+  approver?: { id: string; name: string; email?: string } | null;
   companyId: string;
   dealId: string | null;
   contactId: string | null;

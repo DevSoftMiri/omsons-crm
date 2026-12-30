@@ -22,6 +22,7 @@ export type PickerOption = {
   productName: string;
   variantName: string;
   specification: string;
+  hsCode: string;
   category: string;
   pack: number;
   /** null when nobody has priced this catalogue number yet. */

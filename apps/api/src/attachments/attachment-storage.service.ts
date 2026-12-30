@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createReadStream, type ReadStream } from "node:fs";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -54,6 +54,13 @@ export class AttachmentStorageService {
     const target = this.pathFor(key);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, data);
+  }
+
+  async copy(sourceKey: string, targetKey: string) {
+    const source = this.pathFor(sourceKey);
+    const target = this.pathFor(targetKey);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(source, target);
   }
 
   async exists(key: string) {

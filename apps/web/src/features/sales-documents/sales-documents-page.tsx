@@ -9,12 +9,13 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, FileText, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Building2, FileText, Plus, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
+import { useAuth } from "@/features/auth/auth-provider";
 import { CrmPageFrame } from "@/components/ui/crm-page-template";
 import { listAccounts, listDocuments, type AccountOption } from "./api";
 import { DocumentCreator } from "./document-creator";
-import { DocumentEditor, StatusPill } from "./document-editor";
+import { ApprovalPill, DocumentEditor, StatusPill } from "./document-editor";
 import { currencySign, DOC_STATUSES, money, printDate, type DocType } from "./document-math";
 import type { SalesDocument } from "./types";
 
@@ -124,10 +125,16 @@ function AccountPicker({
 }
 
 export function SalesDocumentsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.roles?.some(
+    (role) => role.trim().toLowerCase() === "admin",
+  );
   const [documents, setDocuments] = useState<SalesDocument[]>([]);
   const [search, setSearch] = useState("");
   const [docType, setDocType] = useState("");
   const [status, setStatus] = useState("");
+  const [approvalStatus, setApprovalStatus] = useState("");
+  const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -145,6 +152,7 @@ export function SalesDocumentsPage() {
         q: search || undefined,
         docType: docType || undefined,
         status: status || undefined,
+        approvalStatus: approvalStatus || undefined,
       });
       setDocuments(payload.data);
     } catch (loadError) {
@@ -152,11 +160,27 @@ export function SalesDocumentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, docType, status]);
+  }, [search, docType, status, approvalStatus]);
 
   useEffect(() => {
     void load();
-  }, [docType, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [docType, status, approvalStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The review queue badge counts every pending document, not just the ones the
+  // current filters happen to show, so admins can see work waiting from any view.
+  const loadPendingCount = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const payload = await listDocuments({ approvalStatus: "PENDING_APPROVAL" });
+      setPendingCount(payload.data.length);
+    } catch {
+      // A failed badge must never block the list itself.
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    void loadPendingCount();
+  }, [loadPendingCount, documents]);
 
   const counts = useMemo(
     () => ({
@@ -283,6 +307,41 @@ export function SalesDocumentsPage() {
                 </option>
               ))}
             </select>
+            <select
+              className="rounded-md border border-[#cbd6e2] px-3 py-2 text-sm"
+              value={approvalStatus}
+              onChange={(event) => setApprovalStatus(event.target.value)}
+            >
+              <option value="">All approval statuses</option>
+              <option value="DRAFT">Draft</option>
+              <option value="PENDING_APPROVAL">Pending approval</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+            {isAdmin ? (
+              <button
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-semibold ${
+                  approvalStatus === "PENDING_APPROVAL"
+                    ? "border-[#ff5c35] bg-[#fff0e9] text-[#ff5c35]"
+                    : "border-[#cbd6e2] hover:bg-[#f7f9fb]"
+                }`}
+                type="button"
+                title="Documents waiting for your approval"
+                onClick={() =>
+                  setApprovalStatus(
+                    approvalStatus === "PENDING_APPROVAL" ? "" : "PENDING_APPROVAL",
+                  )
+                }
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Review queue
+                {pendingCount ? (
+                  <span className="rounded-full bg-[#ff5c35] px-1.5 text-xs font-bold text-white">
+                    {pendingCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
             <button
               className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb]"
               type="button"
@@ -310,6 +369,7 @@ export function SalesDocumentsPage() {
                   <th className="px-4 py-3">Rev</th>
                   <th className="px-4 py-3 text-right">Grand total</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Approval</th>
                   <th className="px-4 py-3">Created by</th>
                   <th className="px-4 py-3">Owner</th>
                   <th className="px-4 py-3">Last edited</th>
@@ -349,6 +409,9 @@ export function SalesDocumentsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <StatusPill status={document.status} />
+                      </td>
+                      <td className="px-4 py-3">
+                        <ApprovalPill status={document.approvalStatus ?? "DRAFT"} />
                       </td>
                       <td className="px-4 py-3 text-xs text-[#516f90]">
                         <span className="block">{document.createdBy?.name ?? "—"}</span>

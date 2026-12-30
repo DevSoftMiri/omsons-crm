@@ -53,6 +53,7 @@ type Company = {
   regions: string[];
   isArchived: boolean;
   parentCompanyId?: string | null;
+  _count?: { subCompanies?: number };
   customerType?: string | null;
   companySize?: string | null;
   annualRevenue?: number | null;
@@ -61,6 +62,13 @@ type Company = {
 };
 const companyOwnerLabel = (company: Company) =>
   company.ownerName || company.owner?.name || 'No owner';
+// How many sub-units a head office has in total, which is not the same as how many of
+// them this page of results happens to carry.
+const subUnitCount = (company: Company, companies: Company[]) =>
+  Math.max(
+    company._count?.subCompanies ?? 0,
+    companies.filter((child) => child.parentCompanyId === company.id).length,
+  );
 const companySortOptions = [
   { value: 'name', label: 'Account name' },
   { value: 'owner', label: 'Account owner' },
@@ -650,6 +658,36 @@ export function CompaniesListPage() {
     },
     [userId, search, accountScope, showArchived, filterGroup, page, rowsPerPage],
   );
+  // Sub-units of a head office on screen, fetched on their own so the tree is complete
+  // whatever the paging, sorting or search did. They are merged into the loaded rows,
+  // never counted as results.
+  const loadSubUnits = useCallback(
+    async (parentCompanyId: string) => {
+      try {
+        const params = new URLSearchParams({
+          parentCompanyId,
+          scope: accountScope,
+          archived: String(showArchived),
+          page: '1',
+          limit: '100',
+        });
+        const response = await fetch(
+          `${API_URL}/companies?${params.toString()}`,
+          { headers: createHeaders(createIdempotencyKey()), cache: 'no-store' },
+        );
+        if (!response.ok) return;
+        const payload = (await response.json()) as CompanyResponse | Company[];
+        const records = Array.isArray(payload) ? payload : (payload.data ?? []);
+        if (!records.length) return;
+        setCompanies((current) =>
+          uniqueCompaniesById([...current, ...records]),
+        );
+      } catch {
+        // A missing sub-unit must not take the accounts table down with it.
+      }
+    },
+    [accountScope, showArchived],
+  );
   // Narrowing the result set has to start again from the first page, or the
   // table can land on a page that no longer exists and look empty.
   useEffect(() => {
@@ -732,8 +770,7 @@ export function CompaniesListPage() {
         ] as [number, number])
       : null;
   const createBounds = dateRangeBounds(createRange);
-  const visibleCompanies = sortRecords(
-    companies.filter((company) => {
+  const matchingCompanies = companies.filter((company) => {
       if (accountScope === 'mine' && company.createdById !== userId) return false;
       if (
         ownerFilter &&
@@ -771,7 +808,22 @@ export function CompaniesListPage() {
           timestamp >= bounds[0] &&
           timestamp <= bounds[1])
       );
-    }),
+  });
+  // A sub-unit always belongs under its head office, so neither half of a link may be
+  // filtered away on its own: a matching head office keeps its sub-units, and a matching
+  // sub-unit keeps the head office it has to sit under. Both are context for the match,
+  // not extra matches, so the result count still reports matches only.
+  const matchedIds = new Set(matchingCompanies.map((company) => company.id));
+  const hierarchyContext = companies.filter(
+    (company) =>
+      !matchedIds.has(company.id) &&
+      ((company.parentCompanyId && matchedIds.has(company.parentCompanyId)) ||
+        matchingCompanies.some(
+          (matched) => matched.parentCompanyId === company.id,
+        )),
+  );
+  const visibleCompanies = sortRecords(
+    [...matchingCompanies, ...hierarchyContext],
     sortBy,
     sortDirection,
     (company, key) =>
@@ -1266,6 +1318,7 @@ export function CompaniesListPage() {
               setShowCompanyForm(true);
             }}
             onRefresh={loadCompanies}
+            onLoadSubUnits={loadSubUnits}
             activityFilterOpen={activityFilterOpen}
             setActivityFilterOpen={setActivityFilterOpen}
             activityRange={activityRange}
@@ -2154,6 +2207,7 @@ function CompaniesTable({
   onEdit,
   onAdd,
   onRefresh,
+  onLoadSubUnits,
   activityFilterOpen,
   setActivityFilterOpen,
   activityRange,
@@ -2176,6 +2230,7 @@ function CompaniesTable({
   onEdit: (company: Company) => void;
   onAdd: () => void;
   onRefresh: () => Promise<void>;
+  onLoadSubUnits: (parentCompanyId: string) => Promise<void>;
   activityFilterOpen: boolean;
   setActivityFilterOpen: React.Dispatch<React.SetStateAction<boolean>>;
   activityRange: DateRangeKey;
@@ -2188,27 +2243,35 @@ function CompaniesTable({
   setActivityEnd: (value: string) => void;
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () =>
-      new Set(
-        companies
-          .filter((company) =>
-            companies.some((child) => child.parentCompanyId === company.id),
-          )
-          .map((company) => company.id),
-      ),
+  const expandedHeadOffices = (rows: Company[]) =>
+    new Set(
+      rows
+        .filter((company) => !company.parentCompanyId && subUnitCount(company, rows) > 0)
+        .map((company) => company.id),
+    );
+  const [expanded, setExpanded] = useState<Set<string>>(() =>
+    expandedHeadOffices(companies),
   );
   useEffect(() => {
-    setExpanded(
-      new Set(
-        companies
-          .filter((company) =>
-            companies.some((child) => child.parentCompanyId === company.id),
-          )
-          .map((company) => company.id),
-      ),
-    );
+    setExpanded(expandedHeadOffices(companies));
   }, [companies]);
+  // A head office whose sub-units did not come with this page still has to show them,
+  // so fetch the ones that are missing. Each parent is asked for once.
+  const requestedSubUnits = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    companies
+      .filter(
+        (company) =>
+          !company.parentCompanyId &&
+          (company._count?.subCompanies ?? 0) > 0 &&
+          !companies.some((child) => child.parentCompanyId === company.id) &&
+          !requestedSubUnits.current.has(company.id),
+      )
+      .forEach((company) => {
+        requestedSubUnits.current.add(company.id);
+        void onLoadSubUnits(company.id);
+      });
+  }, [companies, onLoadSubUnits]);
   const parents = companies.filter(
     (company) =>
       !company.parentCompanyId ||
@@ -2331,9 +2394,7 @@ function CompaniesTable({
                       className="relative h-8 w-7 shrink-0 border-l-2 border-b-2 border-[#cbd6e2]"
                       aria-hidden="true"
                     />
-                  ) : companies.some(
-                      (child) => child.parentCompanyId === company.id,
-                    ) ? (
+                  ) : subUnitCount(company, companies) > 0 ? (
                     <button
                       className="grid h-7 w-7 shrink-0 place-items-center rounded hover:bg-[#e8f2f8]"
                       aria-label={
@@ -2341,14 +2402,20 @@ function CompaniesTable({
                           ? 'Collapse sub-units'
                           : 'Expand sub-units'
                       }
-                      onClick={() =>
+                      onClick={() => {
                         setExpanded((current) => {
                           const next = new Set(current);
                           if (next.has(company.id)) next.delete(company.id);
                           else next.add(company.id);
                           return next;
-                        })
-                      }
+                        });
+                        if (
+                          !companies.some(
+                            (child) => child.parentCompanyId === company.id,
+                          )
+                        )
+                          void onLoadSubUnits(company.id);
+                      }}
                       type="button"
                     >
                       <ChevronDown
@@ -2379,21 +2446,10 @@ function CompaniesTable({
                       <span className="rounded-full border border-[#a9c9ff] bg-[#eef6ff] px-2 py-1 text-xs font-medium text-[#2563b8]">
                         Head Office
                       </span>
-                      {companies.filter(
-                        (child) => child.parentCompanyId === company.id,
-                      ).length ? (
+                      {subUnitCount(company, companies) ? (
                         <span className="text-sm font-normal text-[#718096]">
-                          {
-                            companies.filter(
-                              (child) => child.parentCompanyId === company.id,
-                            ).length
-                          }{' '}
-                          sub-unit
-                          {companies.filter(
-                            (child) => child.parentCompanyId === company.id,
-                          ).length === 1
-                            ? ''
-                            : 'ies'}
+                          {subUnitCount(company, companies)} sub-unit
+                          {subUnitCount(company, companies) === 1 ? '' : 's'}
                         </span>
                       ) : null}
                     </Link>
@@ -2431,13 +2487,15 @@ function CompaniesTable({
                 </button>
                 {openMenu === company.id ? (
                   <div className="absolute right-3 bottom-14 z-50 w-52 rounded-xl border border-[#dbe4ed] bg-white p-1 text-left shadow-xl">
-                    <Link
-                      className="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-[#fff1eb] hover:text-[#ff5c35]"
-                      href={`/companies/new?parentCompanyId=${encodeURIComponent(company.id)}`}
-                      onClick={() => setOpenMenu(null)}
-                    >
-                      Add sub-unit
-                    </Link>
+                    {company.parentCompanyId ? null : (
+                      <Link
+                        className="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-[#fff1eb] hover:text-[#ff5c35]"
+                        href={`/companies/new?parentCompanyId=${encodeURIComponent(company.id)}`}
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        Add sub-unit
+                      </Link>
+                    )}
                     <button
                       className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-[#f7f9fb]"
                       type="button"

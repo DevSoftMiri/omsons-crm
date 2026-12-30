@@ -7,9 +7,14 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  Res,
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
 import { QueryDto } from "../common/dto/query.dto";
 import {
   AdminCreateUserDto,
@@ -19,10 +24,14 @@ import {
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { UsersService } from "./users.service";
+import { AttachmentStorageService } from "../attachments/attachment-storage.service";
 
 @Controller("users")
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly storage: AttachmentStorageService,
+  ) {}
 
   private requireAdmin(user: { roles?: string[] }) {
     if (!user.roles?.some((role) => role.toLowerCase() === "admin"))
@@ -44,6 +53,50 @@ export class UsersController {
   ) {
     this.requireAdmin(user);
     return this.users.adminCreate(dto);
+  }
+
+  @Post("admin/profile-image")
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadProfile(
+    @UploadedFile() file: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,
+    @CurrentUser() user: { sub: string; roles?: string[] },
+  ) {
+    this.requireAdmin(user);
+    return this.users.uploadAdminImage(user.sub, "profile", file);
+  }
+
+  @Post("admin/signature-image")
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadSignature(
+    @UploadedFile() file: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,
+    @CurrentUser() user: { sub: string; roles?: string[] },
+  ) {
+    this.requireAdmin(user);
+    return this.users.uploadAdminImage(user.sub, "signature", file);
+  }
+
+  // Live signature/profile images are per-user assets: keeping them public let
+  // anyone enumerate admin signatures by id. The approved-document snapshot is
+  // served separately by sales-documents/:id/approval-signature for printing.
+  @Get("admin/:id/profile-image")
+  @UseGuards(JwtAuthGuard)
+  async profileImage(@Param("id") id: string, @Res() response: Response) {
+    const image = await this.users.adminImage(id, "profile");
+    response.setHeader("Content-Type", image.mime);
+    this.storage.read(image.key).pipe(response);
+  }
+
+  // Live signature/profile images are per-user assets: keeping them public let
+  // anyone enumerate admin signatures by id. The approved-document snapshot is
+  // served separately by sales-documents/:id/approval-signature for printing.
+  @Get("admin/:id/signature-image")
+  @UseGuards(JwtAuthGuard)
+  async signatureImage(@Param("id") id: string, @Res() response: Response) {
+    const image = await this.users.adminImage(id, "signature");
+    response.setHeader("Content-Type", image.mime);
+    this.storage.read(image.key).pipe(response);
   }
 
   @Patch("admin/:id")

@@ -8,6 +8,7 @@
  * out, which is the point of keeping them.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/features/auth/auth-provider";
 import Link from "next/link";
 import {
   ArrowLeftRight,
@@ -23,6 +24,9 @@ import {
   createRevision,
   listCatalogue,
   setDocumentStatus,
+  submitForApproval,
+  approveDocument,
+  rejectDocument,
   updateRevision,
   type CatalogueProduct,
 } from "./api";
@@ -49,6 +53,24 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
+export function ApprovalPill({ status }: { status: string }) {
+  const styles: Record<string, string> = {
+    DRAFT: "bg-[#eef2f6] text-[#516f90]",
+    PENDING_APPROVAL: "bg-[#fff4e6] text-[#b06000]",
+    APPROVED: "bg-[#e7f7ed] text-[#027a48]",
+    REJECTED: "bg-[#fff1f0] text-[#b42318]",
+  };
+  const label =
+    status === "PENDING_APPROVAL"
+      ? "Pending approval"
+      : status.charAt(0) + status.slice(1).toLowerCase();
+  return (
+    <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${styles[status] ?? styles.DRAFT}`}>
+      {label}
+    </span>
+  );
+}
+
 export function DocumentEditor({
   document: salesDocument,
   onChange,
@@ -58,6 +80,10 @@ export function DocumentEditor({
   onChange: (updated: SalesDocument) => void;
   onBack?: () => void;
 }) {
+  const { user } = useAuth();
+  const isAdmin = user?.roles?.some(
+    (role) => role.trim().toLowerCase() === "admin",
+  );
   const revisions = useMemo(
     () => [...(salesDocument.revisions ?? [])].sort((a, b) => b.revisionNo - a.revisionNo),
     [salesDocument.revisions],
@@ -72,6 +98,8 @@ export function DocumentEditor({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectComment, setRejectComment] = useState("");
 
   useEffect(() => {
     setActiveId((current) => (revisions.some((item) => item.id === current) ? current : revisions[0]?.id ?? ""));
@@ -107,6 +135,17 @@ export function DocumentEditor({
   const sends = revisions.flatMap((revision) =>
     revision.sends.map((send) => ({ ...send, revisionNo: revision.revisionNo })),
   );
+  const approvalStatus = salesDocument.approvalStatus ?? "DRAFT";
+  const approvalLabel =
+    approvalStatus === "PENDING_APPROVAL"
+      ? "Pending approval"
+      : approvalStatus.charAt(0) + approvalStatus.slice(1).toLowerCase();
+  const approvalStyles: Record<string, string> = {
+    DRAFT: "bg-[#eef2f6] text-[#516f90]",
+    PENDING_APPROVAL: "bg-[#fff4e6] text-[#b06000]",
+    APPROVED: "bg-[#e7f7ed] text-[#027a48]",
+    REJECTED: "bg-[#fff1f0] text-[#b42318]",
+  };
 
   return (
     <div className="grid gap-4">
@@ -122,6 +161,9 @@ export function DocumentEditor({
               {salesDocument.docType === "QUOTATION" ? "Export Quotation" : "Proforma Invoice"}{" "}
               {salesDocument.docNumber}
               <StatusPill status={salesDocument.status} />
+              <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${approvalStyles[approvalStatus]}`}>
+                Approval: {approvalLabel}
+              </span>
             </h2>
             <p className="text-sm text-[#516f90]">
               {salesDocument.company?.name}
@@ -158,10 +200,52 @@ export function DocumentEditor({
             <button
               className="inline-flex items-center gap-1.5 rounded-md bg-[#006b70] px-3 py-2 text-sm font-semibold text-white"
               type="button"
+              disabled={approvalStatus !== "APPROVED"}
+              title={approvalStatus !== "APPROVED" ? "Admin approval is required before sending" : undefined}
               onClick={() => setSending(true)}
             >
               <Send className="h-4 w-4" /> Send
             </button>
+            {approvalStatus === "DRAFT" || approvalStatus === "REJECTED" ? (
+              <button
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#006b70] px-3 py-2 text-sm font-semibold text-[#006b70] disabled:opacity-60"
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() =>
+                  void run("approval", () =>
+                    submitForApproval(salesDocument.id),
+                  )
+                }
+              >
+                {approvalStatus === "REJECTED"
+                  ? "Resubmit for approval"
+                  : "Submit for approval"}
+              </button>
+            ) : null}
+            {isAdmin && approvalStatus === "PENDING_APPROVAL" ? (
+              <>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#027a48] px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    void run("approve", () =>
+                      approveDocument(salesDocument.id),
+                    )
+                  }
+                >
+                  Approve
+                </button>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#b42318] px-3 py-2 text-sm font-semibold text-[#b42318] disabled:opacity-60"
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => setRejectOpen(true)}
+                >
+                  Reject
+                </button>
+              </>
+            ) : null}
             {isNewest ? (
               <button
                 className="inline-flex items-center gap-1.5 rounded-md border border-[#cbd6e2] px-3 py-2 text-sm font-semibold hover:bg-[#f7f9fb] disabled:opacity-60"
@@ -225,12 +309,27 @@ export function DocumentEditor({
         {readOnly ? (
           <p className="mt-3 rounded-md bg-[#f7f9fb] px-3 py-2 text-sm text-[#516f90]">
             {active.isLocked
-              ? `Revision ${active.revisionNo} was sent on ${printDate(active.lockedAt)} and is read-only. Create a new revision to change anything.`
+              ? active.lockedAt
+                ? `Revision ${active.revisionNo} was sent on ${printDate(active.lockedAt)} and is read-only. Create a new revision to change anything.`
+                : `Revision ${active.revisionNo} is locked for admin approval and is read-only.`
               : `Revision ${active.revisionNo} is superseded and read-only.`}
           </p>
         ) : null}
         {error ? (
           <p className="mt-3 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">{error}</p>
+        ) : null}
+        {approvalStatus === "REJECTED" && salesDocument.approvalComment ? (
+          <p className="mt-3 rounded-md bg-[#fff1f0] px-3 py-2 text-sm text-[#b42318]">
+            Rejection: {salesDocument.approvalComment}
+          </p>
+        ) : null}
+        {approvalStatus === "APPROVED" ? (
+          <p className="mt-3 rounded-md bg-[#e7f7ed] px-3 py-2 text-sm text-[#027a48]">
+            Approved by {salesDocument.approver?.name ?? "an admin"}
+            {salesDocument.approvalUpdatedAt
+              ? ` on ${new Date(salesDocument.approvalUpdatedAt).toLocaleString()}`
+              : ""}
+          </p>
         ) : null}
       </header>
 
@@ -275,6 +374,46 @@ export function DocumentEditor({
             onChange(updated);
           }}
         />
+      ) : null}
+      {rejectOpen ? (
+        <div className="fixed inset-0 z-[100] grid place-items-center bg-black/30 p-4">
+          <form
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!rejectComment.trim()) return;
+              void run("reject", () =>
+                rejectDocument(salesDocument.id, rejectComment.trim()),
+              ).finally(() => setRejectOpen(false));
+            }}
+          >
+            <h2 className="text-lg font-bold">Reject document</h2>
+            <label className="mt-4 block text-sm font-semibold">
+              Rejection comment
+              <textarea
+                className="mt-1 h-28 w-full rounded-md border border-[#cbd6e2] p-3 font-normal"
+                required
+                value={rejectComment}
+                onChange={(event) => setRejectComment(event.target.value)}
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className="rounded-md border px-4 py-2"
+                type="button"
+                onClick={() => setRejectOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-md bg-[#b42318] px-4 py-2 font-semibold text-white"
+                type="submit"
+              >
+                Reject
+              </button>
+            </div>
+          </form>
+        </div>
       ) : null}
     </div>
   );
