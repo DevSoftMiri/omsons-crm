@@ -61,16 +61,13 @@ export class UsersService {
         roles: { select: { role: { select: { name: true } } } },
       },
     });
-    if (roles.some((role) => role.toLowerCase() === "admin"))
+    // An admin can assign anything to anyone, themselves first. Other admins
+    // used to be filtered out, which left a second admin unable to pick an
+    // owner at all on records the first admin owned.
+    if (roles.some((role) => role.trim().toLowerCase() === "admin"))
       return [
         users.find((user) => user.id === userId),
-        ...users.filter(
-          (user) =>
-            user.id !== userId &&
-            !user.roles.some(
-              (item) => item.role.name.toLowerCase() === "admin",
-            ),
-        ),
+        ...users.filter((user) => user.id !== userId),
       ].filter(Boolean);
     const children = new Map<string, typeof users>();
     for (const user of users)
@@ -263,11 +260,19 @@ export class UsersService {
     });
     if (dto.role || dto.designation) {
       const role = await this.roleFor(dto.role || designation || "Staff");
-      await this.prisma.userRole.upsert({
-        where: { userId_roleId: { userId: id, roleId: role.id } },
-        update: {},
-        create: { userId: id, roleId: role.id },
-      });
+      // Replace the role instead of adding to it. Upserting alone left the
+      // previous role row in place, so a user changed to or from Admin kept
+      // both roles and the old permissions came along with the new ones.
+      await this.prisma.$transaction([
+        this.prisma.userRole.deleteMany({
+          where: { userId: id, roleId: { not: role.id } },
+        }),
+        this.prisma.userRole.upsert({
+          where: { userId_roleId: { userId: id, roleId: role.id } },
+          update: {},
+          create: { userId: id, roleId: role.id },
+        }),
+      ]);
     }
     return { ...user, passwordHash: undefined };
   }

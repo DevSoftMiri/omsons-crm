@@ -26,9 +26,18 @@ type Variant = {
   specsText?: string;
   pack?: number;
   price?: number;
+  /** The currency the price is quoted in; the catalogue list is in USD. */
+  currency?: string;
   priceLabel?: string;
   inStock?: boolean;
   images?: string[];
+};
+const currencySymbols: Record<string, string> = {
+  USD: "$",
+  INR: "\u20b9",
+  EUR: "\u20ac",
+  GBP: "\u00a3",
+  AED: "AED ",
 };
 type SpecCard = { label: string; value: string };
 type Product = {
@@ -54,7 +63,7 @@ type Product = {
 };
 type StockStatus = "all" | "in-stock" | "out-of-stock";
 type PriceRange =
-  "any" | "under-1000" | "1000-5000" | "5000-10000" | "over-10000";
+  "any" | "band-1" | "band-2" | "band-3" | "band-4";
 type SortField = "name" | "sku" | "category" | "price" | "variants" | "stock";
 type AdvancedFilters = {
   name: string;
@@ -189,6 +198,9 @@ export function ProductsPage() {
       .filter((price): price is number => price !== null && Number.isFinite(price));
     return prices.length ? Math.min(...prices) : null;
   };
+  /** The currency of the variants that carry a price; the catalogue is single-currency. */
+  const productCurrency = (product: Product) =>
+    (product.variants ?? []).find((variant) => variant.price != null)?.currency ?? "USD";
   const productInStock = (product: Product) =>
     product.variants?.some((variant) => variant.inStock) ?? false;
   const filtered = products
@@ -213,13 +225,13 @@ export function ProductsPage() {
       const priceMatches =
         priceRange === "any" ||
         price === null ||
-        (priceRange === "under-1000"
-          ? price < 1000
-          : priceRange === "1000-5000"
-            ? price >= 1000 && price <= 5000
-            : priceRange === "5000-10000"
-              ? price > 5000 && price <= 10000
-              : price > 10000);
+        (priceRange === "band-1"
+          ? price < 50
+          : priceRange === "band-2"
+            ? price >= 50 && price <= 250
+            : priceRange === "band-3"
+              ? price > 250 && price <= 1000
+              : price > 1000);
       const advancedMatches =
         (!advanced.name ||
           product.name.toLowerCase().includes(advanced.name.toLowerCase())) &&
@@ -303,9 +315,14 @@ export function ProductsPage() {
     });
   const money = (product: Product) => {
     const price = productPrice(product);
-    return price === null
-      ? null
-      : `₹${price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+    if (price === null) return null;
+    // Prices are stored in the currency the supplier quoted, so the symbol and
+    // the digit grouping follow the record rather than being assumed.
+    const currency = productCurrency(product);
+    return `${currencySymbols[currency] ?? `${currency} `}${price.toLocaleString(
+      currency === "INR" ? "en-IN" : "en-US",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+    )}`;
   };
   return (
     <AppShell>
@@ -475,13 +492,13 @@ export function ProductsPage() {
                 label={
                   priceRange === "any"
                     ? "Price range"
-                    : priceRange === "under-1000"
-                      ? "Under ₹1,000"
-                      : priceRange === "1000-5000"
-                        ? "₹1,000–₹5,000"
-                        : priceRange === "5000-10000"
-                          ? "₹5,000–₹10,000"
-                          : "Above ₹10,000"
+                    : priceRange === "band-1"
+                      ? "Under $50"
+                      : priceRange === "band-2"
+                        ? "$50–$250"
+                        : priceRange === "band-3"
+                          ? "$250–$1,000"
+                          : "Above $1,000"
                 }
                 open={openMenu === "price"}
                 onClick={() =>
@@ -493,10 +510,10 @@ export function ProductsPage() {
                   title="Price range"
                   options={[
                     ["any", "Any price"],
-                    ["under-1000", "Under ₹1,000"],
-                    ["1000-5000", "₹1,000–₹5,000"],
-                    ["5000-10000", "₹5,000–₹10,000"],
-                    ["over-10000", "Above ₹10,000"],
+                    ["band-1", "Under $50"],
+                    ["band-2", "$50–$250"],
+                    ["band-3", "$250–$1,000"],
+                    ["band-4", "Above $1,000"],
                   ]}
                   value={priceRange}
                   onChange={(value) => {
@@ -1154,10 +1171,10 @@ function FilterMenu({
         onChange={(event) => setPriceRange(event.target.value as PriceRange)}
       >
         <option value="any">Any price</option>
-        <option value="under-1000">Under ₹1,000</option>
-        <option value="1000-5000">₹1,000–₹5,000</option>
-        <option value="5000-10000">₹5,000–₹10,000</option>
-        <option value="over-10000">Above ₹10,000</option>
+        <option value="band-1">Under $50</option>
+        <option value="band-2">$50–$250</option>
+        <option value="band-3">$250–$1,000</option>
+        <option value="band-4">Above $1,000</option>
       </select>
       <button
         className="mt-3 text-sm font-semibold text-[#ff5c35]"
@@ -1682,7 +1699,7 @@ function VariantPriceInput({
   return (
     <div>
       <div className="flex items-center justify-end gap-1.5">
-        <span className="text-[#718096]">₹</span>
+        <span className="text-[#718096]">$</span>
         <input
           aria-label={`Price for ${variant.sku}`}
           className={

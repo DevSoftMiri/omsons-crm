@@ -48,8 +48,24 @@ export class AuthService {
     return this.issueTokens(user);
   }
 
+  /**
+   * Role names for a user. An account whose designation is "Admin" but which
+   * has no Admin role row still counts as an admin — the request guard already
+   * treats it that way, and leaving it out here made the web app hide admin
+   * controls (owner pickers included) from a perfectly valid admin.
+   */
+  private roleNames(user: any): string[] {
+    const roles: string[] = (user.roles ?? []).map((item: any) => item.role.name);
+    if (
+      String(user.designation ?? "").trim().toLowerCase() === "admin" &&
+      !roles.some((role) => role.trim().toLowerCase() === "admin")
+    )
+      roles.push("Admin");
+    return roles;
+  }
+
   private async issueTokens(user: any) {
-    const roles = user.roles.map((item: any) => item.role.name);
+    const roles = this.roleNames(user);
     const scopeIds = await this.getScopeIds(user.id, roles);
     const payload = { sub: user.id, email: user.email, roles, scopeIds };
     const accessToken = await this.jwt.signAsync(payload, {
@@ -142,7 +158,7 @@ export class AuthService {
     const user = await this.users.findOne(userId);
     if (!user || !user.isActive)
       throw new UnauthorizedException("Authentication required");
-    const roles = user.roles.map((item: any) => item.role.name);
+    const roles = this.roleNames(user);
     return {
       id: user.id,
       email: user.email,
@@ -162,16 +178,11 @@ export class AuthService {
       },
     });
     const children = new Map<string, string[]>();
-    if (roles.some((role) => role.toLowerCase() === "admin"))
-      return users
-        .filter(
-          (user) =>
-            user.id !== userId &&
-            !user.roles.some(
-              (item) => item.role.name.toLowerCase() === "admin",
-            ),
-        )
-        .map((user) => user.id);
+    // Admins are scoped to the whole directory, other admins included, so a
+    // second admin can open and save every record rather than only the ones
+    // owned by non-admins.
+    if (roles.some((role) => role.trim().toLowerCase() === "admin"))
+      return users.filter((user) => user.id !== userId).map((user) => user.id);
     for (const item of users)
       if (item.managerId)
         children.set(item.managerId, [

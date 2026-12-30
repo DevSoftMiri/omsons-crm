@@ -13,7 +13,6 @@ import { CompanyActivityService } from '../company-activity/company-activity.ser
 import {
   AccessUser,
   canAccessOwner,
-  isAdmin,
   isMasterAdmin,
   visibleOwnerIds,
 } from '../common/access-scope';
@@ -66,32 +65,13 @@ export class DealsService {
   }
 
   private async queryDeals(query: Record<string, string>, user: AccessUser) {
+    // Admins see every owner's deals, including other admins'. Anyone else is
+    // limited to themselves plus their reporting line.
     const ownerIds = isMasterAdmin(user)
       ? await this.prisma.user
           .findMany({ select: { id: true } })
           .then((users) => users.map(({ id }) => id))
-      : isAdmin(user)
-        ? await this.prisma.user
-            .findMany({
-              select: {
-                id: true,
-                designation: true,
-                roles: { select: { role: { select: { name: true } } } },
-              },
-            })
-            .then((users) =>
-              users
-                .filter(
-                  (candidate) =>
-                    candidate.id === user.sub ||
-                    (!candidate.roles.some(
-                      ({ role }) => role.name.trim().toLowerCase() === 'admin',
-                    ) &&
-                      candidate.designation?.trim().toLowerCase() !== 'admin'),
-                )
-                .map(({ id }) => id),
-            )
-        : visibleOwnerIds(user);
+      : visibleOwnerIds(user);
     const visibleIds = query.ownerId
       ? ownerIds.includes(query.ownerId)
         ? [query.ownerId]

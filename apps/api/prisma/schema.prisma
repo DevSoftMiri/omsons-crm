@@ -762,6 +762,9 @@ model ProductVariant {
   specsText  String?
   pack       Int?
   price      Decimal? @db.Decimal(14, 2)
+  /// The currency the price is quoted in. Prices are stored exactly as the
+  /// supplier's list gives them and are never converted on the way in.
+  currency   String   @default("USD")
   priceLabel String?
   priceBasis String?
   inStock    Boolean  @default(false)

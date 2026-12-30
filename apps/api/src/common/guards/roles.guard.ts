@@ -10,6 +10,9 @@ export class RolesGuard implements CanActivate {
     const roles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [context.getHandler(), context.getClass()]);
     if (!roles?.length) return true;
     const request = context.switchToHttp().getRequest<{ user?: { roles?: string[] } }>();
-    return roles.some((role) => request.user?.roles?.includes(role));
+    const granted = (request.user?.roles ?? []).map((role) =>
+      role.trim().toLowerCase(),
+    );
+    return roles.some((role) => granted.includes(role.trim().toLowerCase()));
   }
 }

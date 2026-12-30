@@ -115,24 +115,20 @@ export class JwtAuthGuard implements CanActivate {
       const isAdmin =
         roles.some((role) => role.trim().toLowerCase() === "admin") ||
         currentUser?.designation?.trim().toLowerCase() === "admin";
-      const masterAdmin = isMasterAdmin({
-        sub: payload.sub,
-        email: payload.email,
-      });
+      // Every admin gets the whole directory in scope, not just the seeded
+      // admin@omsons.com account. Excluding other admins from each other's
+      // scope stopped a second admin from opening, saving or creating against
+      // any record the first admin owned.
+      const masterAdmin =
+        isAdmin ||
+        isMasterAdmin({
+          sub: payload.sub,
+          email: payload.email,
+          roles,
+        });
       const scopeIds: string[] = masterAdmin
         ? users.filter((user) => user.id !== payload.sub).map((user) => user.id)
-        : isAdmin
-          ? users
-              .filter(
-                (user) =>
-                  user.id !== payload.sub &&
-                  !user.roles.some(
-                    (item) => item.role.name.trim().toLowerCase() === "admin",
-                  ) &&
-                  user.designation?.trim().toLowerCase() !== "admin",
-              )
-              .map((user) => user.id)
-          : [];
+        : [];
       const queue = isAdmin ? [] : [...(children.get(payload.sub) ?? [])];
       while (queue.length) {
         const id = queue.shift()!;
