@@ -288,7 +288,7 @@ export function DocumentTemplate({
                 <th style={{ width: "7%" }}>Qty (Pcs.)</th>
                 <th style={{ width: "9%" }}>Unit Price ({sign}/unit)</th>
                 <th style={{ width: "6%" }}>Disc. %</th>
-                <th style={{ width: "9%" }}>Net Price ({sign}/pack)</th>
+                <th style={{ width: "9%" }}>Net Price ({sign}/unit)</th>
                 <th style={{ width: "9%" }}>Amount ({sign} {currency})</th>
               </tr>
             </thead>

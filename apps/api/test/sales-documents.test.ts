@@ -107,6 +107,7 @@ function createService(overrides: Record<string, unknown> = {}) {
       calls.storageRemovals.push(key);
     },
     read: () => ({ pipe: () => undefined }),
+    openRead: async () => ({ pipe: () => undefined }),
   };
   const service = new SalesDocumentsService(
     prisma as any,
@@ -117,15 +118,37 @@ function createService(overrides: Record<string, unknown> = {}) {
   return { service, calls, prisma };
 }
 
-test("line amounts come from quantity, net price from pack size", () => {
+test("net price is one discounted piece and the amount follows the quantity", () => {
   const totals = computeTotals([
     { catalogueNo: "A-1", packSize: 10, qty: 100, unitPrice: 2.5, discountPct: 10 },
   ]);
-  // 2.50 less 10% is 2.25 a piece: 22.50 a pack of ten, 225.00 for a hundred.
-  assert.equal(totals.lineItems[0].netPrice, 22.5);
+  // 2.50 less 10% is 2.25 a piece, so 225.00 for a hundred pieces.
+  assert.equal(totals.lineItems[0].netPrice, 2.25);
   assert.equal(totals.lineItems[0].amount, 225);
   assert.equal(totals.productValue, 225);
   assert.equal(totals.grandTotal, 225);
+});
+
+test("pack size is printed for information and never moves the money", () => {
+  const line = { catalogueNo: "A-1", qty: 3, unitPrice: 4.64, discountPct: 45 };
+  const loose = computeTotals([{ ...line, packSize: 1 }]);
+  const boxed = computeTotals([{ ...line, packSize: 6 }]);
+  assert.equal(boxed.lineItems[0].netPrice, loose.lineItems[0].netPrice);
+  assert.equal(boxed.lineItems[0].amount, loose.lineItems[0].amount);
+  assert.equal(boxed.grandTotal, loose.grandTotal);
+  // The pack itself still reaches the printed row.
+  assert.equal(boxed.lineItems[0].packSize, 6);
+});
+
+test("the printed columns reconcile: net price times quantity is the amount", () => {
+  const totals = computeTotals([
+    { catalogueNo: "A-1", packSize: 6, qty: 3, unitPrice: 4.64, discountPct: 45 },
+  ]);
+  // 4.64 less 45% is 2.552, shown as 2.55; a buyer multiplying the printed
+  // columns must land on the printed amount rather than 7.66.
+  assert.equal(totals.lineItems[0].netPrice, 2.55);
+  assert.equal(totals.lineItems[0].amount, 7.65);
+  assert.equal(round2(2.55 * 3), totals.lineItems[0].amount);
 });
 
 test("a percentage discount wins over a flat one, and charges add on top", () => {

@@ -18,7 +18,8 @@ Brings the two printed OMSONS templates (`OMSONS-Export-Quotation-Template.html`
   padding come from the `Setting` row `sales_documents.numbering`; the unique index on
   `(docType, docNumber)` is the backstop against a race.
 - **Totals** — recomputed from the product rows on every write; the client's figures are ignored.
-  Unit price is per piece, so net price is one discounted pack and amount the discounted quantity.
+  Unit price and quantity are per piece, so net price is one discounted piece and amount the
+  discounted quantity; pack size is printed for information and never enters the arithmetic.
   An additional discount given as a percentage overrides a flat one.
 - **Incoterms** — ocean/air freight only on CFR, CIF, CPT, CIP; insurance only on CIF, CIP. Charging
   them elsewhere is a 400, not a silent drop, because the printed totals block names them.

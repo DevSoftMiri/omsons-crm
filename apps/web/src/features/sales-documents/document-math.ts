@@ -120,6 +120,65 @@ export const BANK_FIELDS = [
 
 export type PartyField = (typeof PARTY_FIELDS)[number][0];
 export type BankField = (typeof BANK_FIELDS)[number][0];
+
+/**
+ * The accounts OMSONS actually collects on. A quotation names exactly one, so
+ * the seller picks a preset instead of retyping an account number — a digit
+ * mistyped here is money wired to nobody.
+ */
+export const BANK_PRESETS = [
+  {
+    id: "hdfc",
+    label: "HDFC Bank — Ambala Cantt",
+    details: {
+      beneficiaryName: "OMSONS GLASSWARE PRIVATE LIMITED",
+      beneficiaryAddress: "",
+      bankName: "HDFC BANK LIMITED",
+      branchAddress:
+        "Shingar Palace Complex, Nicholson Road, Ambala Cantt 133001, Haryana, India",
+      accountNo: "50200033855684",
+      swift: "HDFCINBB",
+      ifsc: "HDFC0000131",
+      paymentReference: "",
+    },
+  },
+  {
+    id: "sber",
+    label: "Sber Bank — New Delhi",
+    details: {
+      beneficiaryName: "OMSONS GLASSWARE PRIVATE LIMITED",
+      beneficiaryAddress: "",
+      bankName: "SBER BANK",
+      branchAddress:
+        "UGF & 4th Floor, Birla Tower, 25 Barakhamba Road, New Delhi 110001, India",
+      accountNo: "45000356500000089300",
+      swift: "SABRINDD",
+      ifsc: "SABR0000001",
+      paymentReference: "",
+    },
+  },
+] as const satisfies ReadonlyArray<{
+  id: string;
+  label: string;
+  details: Record<BankField, string>;
+}>;
+
+export type BankPresetId = (typeof BANK_PRESETS)[number]["id"];
+
+/**
+ * Which preset the details on screen came from, ignoring the free-text fields
+ * the seller is expected to fill per document, so switching back and forth
+ * keeps showing the right account as chosen.
+ */
+export const matchBankPreset = (details: Record<string, string> | null | undefined): BankPresetId | "" => {
+  const digits = (value: string) => (value ?? "").replace(/\s/g, "").toLowerCase();
+  const found = BANK_PRESETS.find(
+    (preset) =>
+      digits(details?.accountNo ?? "") === digits(preset.details.accountNo) &&
+      digits(details?.ifsc ?? "") === digits(preset.details.ifsc),
+  );
+  return found ? found.id : "";
+};
 export type DocumentsProvidedField = (typeof DOCUMENTS_PROVIDED_FIELDS)[number][0];
 
 export type Party = Record<PartyField, string>;
@@ -202,15 +261,24 @@ const num = (value: unknown, fallback = 0) => {
 const text = (value: unknown) => (value === null || value === undefined ? "" : String(value).trim());
 
 /**
- * Unit price is per piece and both pack size and quantity are in pieces, so net
- * price is one discounted pack and amount the discounted quantity ordered.
+ * Normalises one product row and derives its two money columns.
+ *
+ * Unit price and quantity are both per piece, so net price is one discounted
+ * piece and amount the discounted quantity ordered. Pack size is a property of
+ * the product that is printed for the buyer's information; it is deliberately
+ * kept out of the arithmetic, because multiplying by it once for net price and
+ * again for amount charged a pack of six six times over.
+ *
+ * Amount is taken from the rounded net price rather than from full precision,
+ * so the two printed columns reconcile: a buyer multiplying net price by the
+ * quantity on the page arrives at the amount on the page.
  */
 export const computeLine = (raw: Record<string, unknown>, srNo: number): LineItem => {
   const packSize = Math.max(num(raw.packSize, 1), 0) || 1;
   const qty = Math.max(num(raw.qty), 0);
   const unitPrice = Math.max(num(raw.unitPrice), 0);
   const discountPct = Math.min(Math.max(num(raw.discountPct), 0), 100);
-  const discounted = unitPrice * (1 - discountPct / 100);
+  const netPrice = round2(unitPrice * (1 - discountPct / 100));
   return {
     srNo,
     catalogueNo: text(raw.catalogueNo),
@@ -221,8 +289,8 @@ export const computeLine = (raw: Record<string, unknown>, srNo: number): LineIte
     qty,
     unitPrice: round2(unitPrice),
     discountPct,
-    netPrice: round2(discounted * packSize),
-    amount: round2(discounted * packSize * qty),
+    netPrice,
+    amount: round2(netPrice * qty),
     productId: text(raw.productId) || null,
     variantId: text(raw.variantId) || null,
   };

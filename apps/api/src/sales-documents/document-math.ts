@@ -179,18 +179,22 @@ const text = (value: unknown) => (value === null || value === undefined ? "" : S
 /**
  * Normalises one product row and derives its two money columns.
  *
- * Unit price is per piece, pack size and quantity are both in pieces, so
- * net price is the discounted price of one pack and amount the discounted price
- * of the quantity ordered. Amount is derived from the quantity rather than from
- * net price × packs, so a quantity that is not a whole number of packs still
- * adds up.
+ * Unit price and quantity are both per piece, so net price is one discounted
+ * piece and amount the discounted quantity ordered. Pack size is a property of
+ * the product that is printed for the buyer's information; it is deliberately
+ * kept out of the arithmetic, because multiplying by it once for net price and
+ * again for amount charged a pack of six six times over.
+ *
+ * Amount is taken from the rounded net price rather than from full precision,
+ * so the two printed columns reconcile: a buyer multiplying net price by the
+ * quantity on the page arrives at the amount on the page.
  */
 export const computeLine = (raw: Record<string, unknown>, srNo: number): LineItem => {
   const packSize = Math.max(num(raw.packSize, 1), 0) || 1;
   const qty = Math.max(num(raw.qty), 0);
   const unitPrice = Math.max(num(raw.unitPrice), 0);
   const discountPct = Math.min(Math.max(num(raw.discountPct), 0), 100);
-  const discounted = unitPrice * (1 - discountPct / 100);
+  const netPrice = round2(unitPrice * (1 - discountPct / 100));
   return {
     srNo,
     catalogueNo: text(raw.catalogueNo),
@@ -201,8 +205,8 @@ export const computeLine = (raw: Record<string, unknown>, srNo: number): LineIte
     qty,
     unitPrice: round2(unitPrice),
     discountPct,
-    netPrice: round2(discounted * packSize),
-    amount: round2(discounted * packSize * qty),
+    netPrice,
+    amount: round2(netPrice * qty),
     productId: text(raw.productId) || null,
     variantId: text(raw.variantId) || null,
   };

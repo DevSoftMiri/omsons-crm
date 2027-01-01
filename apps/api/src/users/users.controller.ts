@@ -84,8 +84,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard)
   async profileImage(@Param("id") id: string, @Res() response: Response) {
     const image = await this.users.adminImage(id, "profile");
+    // openRead before any header is set: a row whose file is gone must come
+    // back as a 404, not as a half-sent image that tears down the process.
+    const stream = await this.storage.openRead(image.key);
     response.setHeader("Content-Type", image.mime);
-    this.storage.read(image.key).pipe(response);
+    // If the file vanishes mid-read, end the response instead of leaving the
+    // request hanging until the browser gives up.
+    stream.on("error", () => response.destroy());
+    stream.pipe(response);
   }
 
   // Live signature/profile images are per-user assets: keeping them public let
@@ -95,8 +101,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard)
   async signatureImage(@Param("id") id: string, @Res() response: Response) {
     const image = await this.users.adminImage(id, "signature");
+    // openRead before any header is set: a row whose file is gone must come
+    // back as a 404, not as a half-sent image that tears down the process.
+    const stream = await this.storage.openRead(image.key);
     response.setHeader("Content-Type", image.mime);
-    this.storage.read(image.key).pipe(response);
+    // If the file vanishes mid-read, end the response instead of leaving the
+    // request hanging until the browser gives up.
+    stream.on("error", () => response.destroy());
+    stream.pipe(response);
   }
 
   @Patch("admin/:id")

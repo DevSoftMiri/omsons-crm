@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   Check,
@@ -36,6 +37,7 @@ import {
 import { DocumentForm, formFromRevision, formToBody, type FormState } from "./document-form";
 import { currencySign, money, printDate, type DocType } from "./document-math";
 import { SendDialog } from "./send-dialog";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 import type { DocumentRevision, SalesDocument } from "./types";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -156,13 +158,24 @@ export function DocumentEditor({
   const [sending, setSending] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectComment, setRejectComment] = useState("");
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  /**
+   * The editor holds edits in the browser until Save is pressed, so it keeps a
+   * copy of the revision as it was loaded. Anything that differs from it has
+   * not reached the server yet, and the page says so rather than letting a
+   * changed bank account or price look stored when it is not.
+   */
+  const [savedSnapshot, setSavedSnapshot] = useState("");
 
   useEffect(() => {
     setActiveId((current) => (revisions.some((item) => item.id === current) ? current : revisions[0]?.id ?? ""));
   }, [revisions]);
 
   useEffect(() => {
-    if (active) setForm(formFromRevision(active, salesDocument.contactId));
+    if (!active) return;
+    const loaded = formFromRevision(active, salesDocument.contactId);
+    setForm(loaded);
+    setSavedSnapshot(JSON.stringify(loaded));
   }, [active?.id, active?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -170,6 +183,16 @@ export function DocumentEditor({
       .then((payload) => setCatalogue(Array.isArray(payload) ? payload : payload.data ?? []))
       .catch(() => setCatalogue([]));
   }, []);
+
+  // Unsaved edits must survive neither a closed tab nor a wrong click, so the
+  // browser asks before the page goes.
+  const hasUnsavedEdits = Boolean(form) && !readOnly && JSON.stringify(form) !== savedSnapshot;
+  useEffect(() => {
+    if (!hasUnsavedEdits) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsavedEdits]);
 
   if (!active || !form) return <p className="p-6 text-sm text-[#516f90]">This document has no revisions.</p>;
 
@@ -185,7 +208,24 @@ export function DocumentEditor({
     }
   };
 
-  const save = () => run("save", () => updateRevision(salesDocument.id, active.id, formToBody(form, salesDocument.docType)));
+  const save = async () => {
+    setError("");
+    setBusy("save");
+    try {
+      const updated = await updateRevision(salesDocument.id, active.id, formToBody(form, salesDocument.docType));
+      // The snapshot moves forward here rather than waiting for the reload
+      // below, so the "unsaved" warning clears the moment the server has it.
+      setSavedSnapshot(JSON.stringify(form));
+      onChange(updated);
+      setToast({ id: Date.now(), text: "Saved to this revision.", tone: "success" });
+    } catch (saveError) {
+      const message = saveError instanceof Error ? saveError.message : "Something went wrong";
+      setError(message);
+      setToast({ id: Date.now(), text: `Not saved — ${message}`, tone: "error" });
+    } finally {
+      setBusy("");
+    }
+  };
 
   const printHref = `/sales-documents/${salesDocument.id}/revisions/${active.id}/print`;
   const sends = revisions.flatMap((revision) =>
@@ -282,9 +322,25 @@ export function DocumentEditor({
 
           <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#e7edf3] pt-3">
             {!readOnly ? (
-              <button className={`${BTN.base} ${BTN.quiet}`} type="button" disabled={Boolean(busy)} onClick={save}>
-                <Save className="h-4 w-4" /> {busy === "save" ? "Saving…" : "Save"}
-              </button>
+              <>
+                <button
+                  className={`${BTN.base} ${hasUnsavedEdits ? BTN.solid : BTN.quiet}`}
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void save()}
+                >
+                  <Save className="h-4 w-4" />{" "}
+                  {busy === "save" ? "Saving…" : hasUnsavedEdits ? "Save changes" : "Saved"}
+                </button>
+                {/* Picking a bank account, a price or a port only changes what
+                    is on screen; this says plainly that the server has not got
+                    it yet. */}
+                {hasUnsavedEdits ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#fff4e6] px-2.5 py-1 text-xs font-bold text-[#b06000]">
+                    <AlertTriangle className="h-3.5 w-3.5" /> Unsaved changes
+                  </span>
+                ) : null}
+              </>
             ) : null}
 
             {canPrint ? (
@@ -538,6 +594,7 @@ export function DocumentEditor({
           }}
         />
       ) : null}
+      <Toast toast={toast} onDismiss={() => setToast(null)} position="top" />
       {rejectOpen ? (
         <div className="fixed inset-0 z-[100] grid place-items-center bg-black/30 p-4">
           <form

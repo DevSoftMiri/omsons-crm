@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createReadStream, type ReadStream } from "node:fs";
 import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
@@ -72,8 +72,32 @@ export class AttachmentStorageService {
     }
   }
 
+  /**
+   * A read stream for a stored key.
+   *
+   * The error handler is not optional: an unhandled "error" event on a stream
+   * is rethrown by Node and takes the whole API process down, so a single row
+   * pointing at a file that is no longer on disk used to kill the server. With
+   * a listener attached the request fails on its own and the process lives.
+   */
   read(key: string): ReadStream {
-    return createReadStream(this.pathFor(key));
+    const stream = createReadStream(this.pathFor(key));
+    stream.on("error", (error) => {
+      this.logger.warn(`Could not read attachment file ${key}: ${(error as Error).message}`);
+      stream.destroy();
+    });
+    return stream;
+  }
+
+  /**
+   * Same, but checks the file is really there first, so a caller gets a clean
+   * 404 instead of a half-written response that dies mid-stream.
+   */
+  async openRead(key: string): Promise<ReadStream> {
+    if (!(await this.exists(key))) {
+      throw new NotFoundException("File is missing from storage");
+    }
+    return this.read(key);
   }
 
   /** Best effort: a missing file must not block deleting the row that points at it. */

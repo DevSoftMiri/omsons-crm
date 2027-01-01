@@ -204,7 +204,7 @@ export class AttachmentsService {
     if (!key || !(await this.storage.exists(key))) throw new NotFoundException("Attachment file is missing");
 
     return {
-      stream: this.storage.read(key),
+      stream: await this.storage.openRead(key),
       filename: row.filename,
       mimeType: variant === "thumbnail" ? "image/jpeg" : row.mimeType,
       size: variant === "thumbnail" ? undefined : row.size,

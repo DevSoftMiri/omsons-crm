@@ -302,7 +302,7 @@ export class SalesDocumentsService {
       throw new NotFoundException("Approved signature not found");
     return {
       mime: document.approvalSignatureMime ?? "application/octet-stream",
-      stream: this.storage.read(document.approvalSignatureKey),
+      stream: await this.storage.openRead(document.approvalSignatureKey),
     };
   }
 

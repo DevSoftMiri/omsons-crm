@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import {
   BANK_FIELDS,
+  BANK_PRESETS,
   computeLine,
   computeTotals,
   CURRENCIES,
@@ -31,6 +32,7 @@ import {
   PAYMENT_TERMS,
   PORTS_OF_LOADING,
   amountInWords,
+  matchBankPreset,
   type BankField,
   type DocType,
   type DocumentsProvidedField,
@@ -135,7 +137,10 @@ export function emptyForm(defaults: DocumentDefaults | null): FormState {
     oceanAirFreight: "",
     insurance: "",
     documentsProvided: emptyDocumentsProvided(),
-    bankDetails: defaults?.bankDetails ?? emptyBank(),
+    // The last document's account, or the usual one when there is no history.
+    bankDetails: defaults?.bankDetails?.accountNo
+      ? { ...emptyBank(), ...defaults.bankDetails }
+      : { ...BANK_PRESETS[0].details },
     lcTerms: str(defaults?.lcTerms),
     declarationNotes: defaults?.declarationNotes ?? [],
     signatoryName: str(defaults?.signatoryName),
@@ -411,6 +416,9 @@ export function DocumentForm({
     [form],
   );
 
+  /** Which remittance account the bank fields currently hold, if one of ours. */
+  const selectedBankPreset = useMemo(() => matchBankPreset(form.bankDetails), [form.bankDetails]);
+
   /**
    * Every catalogue variant, flattened for the Cat. No. picker.
    *
@@ -463,8 +471,8 @@ export function DocumentForm({
    * locked to it. Price is seeded from the list price and is the one figure the
    * seller is expected to change; a catalogue number that has not been priced in
    * the CRM yet leaves the price cell for the seller to fill in rather than
-   * seeding a zero. Quantity starts at one pack so the row has an amount
-   * straight away.
+   * seeding a zero. Quantity is in pieces and starts at one so the row has an
+   * amount straight away.
    */
   const pickProduct = (index: number, option: PickerOption) => {
     const line = form.lineItems[index];
@@ -616,21 +624,32 @@ export function DocumentForm({
         </div>
       </Section>
 
-      <Section title="Product line" hint="Search the catalogue by number or name. On a catalogue row the description, specification and pack size belong to the product and stay fixed — change the price, quantity and discount. Clear the catalogue number to write a line by hand.">
-        <div className="overflow-x-auto">
+      <Section title="Product line" hint="Search the catalogue by number or name. On a catalogue row the description, specification and pack size belong to the product and stay fixed — change the price, quantity and discount. Quantity and net price are both per piece — pack size is printed for the buyer and does not change the amount. Clear the catalogue number to write a line by hand.">
+        {/*
+          The heading row sticks under the app bar as the page scrolls, so a
+          price or a quantity typed far down the list is still under a named
+          column — and the table has no scroll box of its own.
+
+          Sticking needs the page itself to be what scrolls, and a sideways
+          scroller here would capture it, so the table only scrolls sideways on
+          screens too narrow to hold it; from 1340px up it fits and the heading
+          sticks. Sticky cells are also lifted out of the collapsed border grid
+          and would lose their rules, so each heading draws its own.
+        */}
+        <div className="overflow-x-auto min-[1340px]:overflow-x-visible">
           <table className="w-full min-w-[1100px] border-collapse text-xs">
             <thead>
-              <tr className="bg-[#f7f9fb] font-bold uppercase text-[#516f90]">
+              <tr className="font-bold uppercase text-[#516f90] [&>th]:sticky [&>th]:top-[52px] [&>th]:z-20 [&>th]:bg-[#f7f9fb] [&>th]:shadow-[inset_0_1px_0_#dbe4ed,inset_0_-1px_0_#dbe4ed,inset_-1px_0_0_#dbe4ed] [&>th:first-child]:shadow-[inset_0_1px_0_#dbe4ed,inset_0_-1px_0_#dbe4ed,inset_-1px_0_0_#dbe4ed,inset_1px_0_0_#dbe4ed]">
                 <th className="w-8 border border-[#dbe4ed] px-1 py-2">Sr.</th>
                 <th className="border border-[#dbe4ed] px-1 py-2 text-left">Cat. No.</th>
                 <th className="border border-[#dbe4ed] px-1 py-2 text-left">Description</th>
                 <th className="border border-[#dbe4ed] px-1 py-2 text-left">Specification</th>
-                <th className="w-20 border border-[#dbe4ed] px-1 py-2">HS Code</th>
-                <th className="w-20 border border-[#dbe4ed] px-1 py-2">Pack</th>
+                <th className="w-28 border border-[#dbe4ed] px-1 py-2">HS Code</th>
+                <th className="w-16 border border-[#dbe4ed] px-1 py-2">Pack</th>
                 <th className="w-20 border border-[#dbe4ed] px-1 py-2">Qty</th>
                 <th className="w-24 border border-[#dbe4ed] px-1 py-2">Unit price ({sign})</th>
                 <th className="w-16 border border-[#dbe4ed] px-1 py-2">Disc. %</th>
-                <th className="w-24 border border-[#dbe4ed] px-1 py-2 text-right">Net / pack ({sign})</th>
+                <th className="w-24 border border-[#dbe4ed] px-1 py-2 text-right">Net / unit ({sign})</th>
                 <th className="w-28 border border-[#dbe4ed] px-1 py-2 text-right">Amount ({sign})</th>
                 <th className="w-10 border border-[#dbe4ed] px-1 py-2" />
               </tr>
@@ -761,7 +780,34 @@ export function DocumentForm({
         </div>
       </Section>
 
-      <Section title="Bank details for remittance">
+      <Section
+        title="Bank details for remittance"
+        hint="Pick the account this document should be paid into; the fields below fill in and stay editable."
+      >
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {BANK_PRESETS.map((preset) => {
+            const active = selectedBankPreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={readOnly}
+                aria-pressed={active}
+                onClick={() => onChange({ ...form, bankDetails: { ...form.bankDetails, ...preset.details } })}
+                className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  active
+                    ? "border-[#007a8a] bg-[#007a8a] text-white"
+                    : "border-[#cbd6e2] bg-white text-[#213343] hover:border-[#007a8a] hover:text-[#007a8a]"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+          {selectedBankPreset ? null : (
+            <span className="text-xs text-[#516f90]">Custom account</span>
+          )}
+        </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {BANK_FIELDS.map(([field, label]) => (
             <Field
