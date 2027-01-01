@@ -166,8 +166,14 @@ select option[value="Other"] { color: #64748b; }
 article:has(> input[type="checkbox"]) { border-bottom: 3px solid #dc2626 !important; }
 article:has(> input[type="checkbox"]:checked) { border-bottom-color: #16a34a !important; }
 
-html,
-body {
+/*
+ * The scrollbars belong to the page, and only to <html>: its overflow is the
+ * one the browser hands to the viewport. Putting it on <body> as well turns
+ * the body into a scroll box of its own that never actually scrolls, and every
+ * `position: sticky` heading inside the app then anchors to that motionless
+ * box instead of to the page — which is to say, nothing sticks.
+ */
+html {
   overflow-y: auto;
   overflow-x: auto;
 }
