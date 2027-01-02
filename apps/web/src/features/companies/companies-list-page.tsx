@@ -437,6 +437,8 @@ type CompanyCard = {
 };
 type BoardState = Record<BoardColumn, CompanyCard[]>;
 
+// The API caps a page of accounts at 100, so the board pages through at that size.
+const BOARD_FETCH_LIMIT = 100;
 const initialBoard = Object.fromEntries(
   BOARD_COLUMNS.map((column) => [column, []]),
 ) as unknown as BoardState;
@@ -597,26 +599,58 @@ export function CompaniesListPage() {
       setLoading(true);
       setError('');
       try {
-        const params = new URLSearchParams({
-          search,
-          scope: accountScope,
-          archived: String(showArchived),
-          page: String(page),
-          limit: String(rowsPerPage),
-        });
-        if (filterGroup.children.length)
-          params.set('filters', JSON.stringify(filterGroup));
-        const response = await fetch(
-          `${API_URL}/companies?${params.toString()}`,
-          {
-            headers: createHeaders(createIdempotencyKey()),
-            cache: 'no-store',
-            signal,
-          },
+        const fetchCompanyPage = async (
+          pageNumber: number,
+          pageLimit: number,
+        ) => {
+          const params = new URLSearchParams({
+            search,
+            scope: accountScope,
+            archived: String(showArchived),
+            page: String(pageNumber),
+            limit: String(pageLimit),
+          });
+          if (filterGroup.children.length)
+            params.set('filters', JSON.stringify(filterGroup));
+          const response = await fetch(
+            `${API_URL}/companies?${params.toString()}`,
+            {
+              headers: createHeaders(createIdempotencyKey()),
+              cache: 'no-store',
+              signal,
+            },
+          );
+          if (!response.ok) throw new Error();
+          return (await response.json()) as CompanyResponse | Company[];
+        };
+        // The board has no paging of its own: every account has to be on screen
+        // or a column silently under-counts. The table keeps its own paging, so
+        // only the board pays for the extra requests.
+        const boardView = viewMode === 'board';
+        const payload = await fetchCompanyPage(
+          boardView ? 1 : page,
+          boardView ? BOARD_FETCH_LIMIT : rowsPerPage,
         );
-        if (!response.ok) throw new Error();
-        const payload = (await response.json()) as CompanyResponse | Company[];
         const records = Array.isArray(payload) ? payload : (payload.data ?? []);
+        const total = Array.isArray(payload)
+          ? records.length
+          : (payload.total ?? records.length);
+        const serverTotalPages = Array.isArray(payload)
+          ? 1
+          : Math.max(payload.totalPages ?? 1, 1);
+        if (boardView && serverTotalPages > 1) {
+          // The API caps limit at 100, so the rest arrives as further pages.
+          const remaining = await Promise.all(
+            Array.from({ length: serverTotalPages - 1 }, (_, index) =>
+              fetchCompanyPage(index + 2, BOARD_FETCH_LIMIT),
+            ),
+          );
+          remaining.forEach((chunk) => {
+            records.push(
+              ...(Array.isArray(chunk) ? chunk : (chunk.data ?? [])),
+            );
+          });
+        }
         const uniqueCompanies = uniqueCompaniesById(records);
         if (
           signal?.aborted ||
@@ -626,14 +660,14 @@ export function CompaniesListPage() {
         )
           return;
         setCompanies(uniqueCompanies);
-        setPageInfo(
-          Array.isArray(payload)
-            ? { total: uniqueCompanies.length, totalPages: 1 }
-            : {
-                total: payload.total ?? uniqueCompanies.length,
-                totalPages: Math.max(payload.totalPages ?? 1, 1),
-              },
-        );
+        // Paging stays described in the table's terms even while the board is
+        // open, so switching back never lands on a page that does not exist.
+        setPageInfo({
+          total,
+          totalPages: boardView
+            ? Math.max(Math.ceil(total / rowsPerPage), 1)
+            : serverTotalPages,
+        });
         setLoadedScope(`${userId}:${accountScope}`);
       } catch {
         if (
@@ -656,7 +690,16 @@ export function CompaniesListPage() {
           setLoading(false);
       }
     },
-    [userId, search, accountScope, showArchived, filterGroup, page, rowsPerPage],
+    [
+      userId,
+      search,
+      accountScope,
+      showArchived,
+      filterGroup,
+      page,
+      rowsPerPage,
+      viewMode,
+    ],
   );
   // Sub-units of a head office on screen, fetched on their own so the tree is complete
   // whatever the paging, sorting or search did. They are merged into the loaded rows,

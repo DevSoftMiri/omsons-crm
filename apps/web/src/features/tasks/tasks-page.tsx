@@ -1,4 +1,5 @@
 "use client";
+import { fetchAllCompanies } from "@/lib/companies";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { CrmPageFrame } from "@/components/ui/crm-page-template";
@@ -114,20 +115,18 @@ export function TasksPage() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [taskResponse, companyResponse, userResponse] = await Promise.all([
+      const [taskResponse, companyRecords, userResponse] = await Promise.all([
         fetch(`${API_URL}/tasks`, { cache: "no-store" }),
-        fetch(`${API_URL}/companies?limit=200`, { cache: "no-store" }),
+        // Paged through in full: a single request returns at most 100 accounts,
+        // which silently hid the rest from the task's account picker.
+        fetchAllCompanies<TaskFormOption & { isArchived?: boolean }>().catch(
+          () => [] as Array<TaskFormOption & { isArchived?: boolean }>,
+        ),
         fetch(`${API_URL}/users/assignable`, { cache: "no-store" }),
       ]);
       if (!taskResponse.ok) throw new Error("Unable to load tasks");
       setTasks(unwrap(await taskResponse.json()) as SharedTask[]);
-      setCompanies(
-        (
-          unwrap(await companyResponse.json().catch(() => [])) as Array<
-            TaskFormOption & { isArchived?: boolean }
-          >
-        ).filter((item) => !item.isArchived),
-      );
+      setCompanies(companyRecords.filter((item) => !item.isArchived));
       setUsers(
         unwrap(await userResponse.json().catch(() => [])) as TaskFormOption[],
       );

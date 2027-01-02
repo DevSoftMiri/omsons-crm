@@ -267,13 +267,17 @@ export class UsersService {
       throw new BadRequestException(
         "Inactive users cannot be reporting managers",
       );
+    // Who each level may report to. Staff sits at the bottom of the ladder and
+    // may hang off any level above it: an unrecognised designation normalises
+    // to Staff, so leaving Staff unattachable left those users outside the
+    // reporting tree, where nobody above could see their records.
     const allowed: Record<string, string[]> = {
       Admin: [],
       NSM: ["Admin"],
       RSM: ["NSM"],
       ASM: ["RSM"],
       SM: ["ASM", "RSM"],
-      Staff: [],
+      Staff: ["SM", "ASM", "RSM", "NSM", "Admin"],
     };
     if (
       !allowed[currentDesignation].includes(

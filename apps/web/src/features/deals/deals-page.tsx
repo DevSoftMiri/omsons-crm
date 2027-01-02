@@ -1,4 +1,5 @@
 'use client';
+import { fetchAllCompanies } from '@/lib/companies';
 /* eslint-disable no-irregular-whitespace */
 
 import { AppShell } from '@/components/layout/app-shell';
@@ -458,23 +459,11 @@ export function DealsPage() {
   }, [activeProperty]);
   useEffect(() => {
     setCompaniesLoading(true);
-    void fetch(`${API_URL}/companies?limit=100`)
-      .then(async (response) => {
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) throw new Error('Unable to load companies');
-        return payload;
-      })
-      .then((payload: unknown) => {
-        const records = Array.isArray(payload)
-          ? payload
-          : (payload as { data?: unknown })?.data;
-        setCompanies(
-          Array.isArray(records)
-            ? (records as CompanyOption[]).filter(
-                (company) => !company.isArchived,
-              )
-            : [],
-        );
+    // Every account, not the first page: the API caps a page at 100, so a
+    // single request would make later accounts impossible to pick.
+    void fetchAllCompanies<CompanyOption>()
+      .then((records) => {
+        setCompanies(records.filter((company) => !company.isArchived));
         setCompaniesError('');
       })
       .catch((loadError) =>

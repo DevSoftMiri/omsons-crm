@@ -11,6 +11,9 @@ export class CompanyDto {
   @IsOptional() @IsString() domainName?: string;
   @IsOptional() @IsString() website?: string;
   @IsOptional() @IsString() phone?: string;
+  // Company-level email shown as "Company Email" on the account form.
+  // Format is checked in CompaniesService.normalize so "" can clear the field.
+  @IsOptional() @IsString() email?: string;
   @IsOptional() @IsString() city?: string;
   @IsOptional() @IsString() state?: string;
   @IsOptional() @IsString() postalCode?: string;

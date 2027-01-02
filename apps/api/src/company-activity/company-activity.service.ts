@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { AccessUser, isAdmin, visibleOwnerIds } from "../common/access-scope";
+import { AccessUser, visibleOwnerIds } from "../common/access-scope";
 
 type Db = PrismaService | Prisma.TransactionClient;
 type EventInput = {
@@ -68,7 +68,9 @@ export class CompanyActivityService {
     const company = await this.prisma.company.findFirst({ where: { id: companyId, isArchived: false } as Prisma.CompanyWhereInput, select: { id: true, ownerId: true } });
     if (!company) throw new NotFoundException("Company not found");
     const ownerIds = visibleOwnerIds(user);
-    if (!isAdmin(user) && company.ownerId && !ownerIds.includes(company.ownerId)) throw new NotFoundException("Company not found");
+    // No admin bypass: an admin's scope already covers every non-admin, and
+    // another admin's account is meant to stay out of reach.
+    if (company.ownerId && !ownerIds.includes(company.ownerId)) throw new NotFoundException("Company not found");
     const limit = Math.min(Math.max(Number(query.limit ?? 25) || 25, 1), 100);
     const cursor = query.cursor ? JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8")) as { occurredAt: string; id: string } : null;
     const filters: Prisma.CompanyActivityEventWhereInput[] = [];

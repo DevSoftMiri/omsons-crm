@@ -121,6 +121,7 @@ model Company {
   ownerId                    String?
   isArchived                 Boolean                 @default(false)
   phone                      String?
+  email                      String?
   annualRevenue              Decimal?                @db.Decimal(14, 2)
   companySize                String?
   customerSince              DateTime?

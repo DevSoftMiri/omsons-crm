@@ -1,4 +1,5 @@
 'use client';
+import { fetchAllCompanies } from '@/lib/companies';
 
 import { AppShell } from '@/components/layout/app-shell';
 import { createHeaders, createIdempotencyKey } from '@/lib/idempotency';
@@ -205,14 +206,17 @@ export function MeetingsPage() {
         userResponse,
         contactResponse,
         dealResponse,
-        companyResponse,
       ] = await Promise.all([
         fetch(`${API_URL}/meetings?${query}`),
         fetch(`${API_URL}/users/assignable`),
         fetch(`${API_URL}/contacts?limit=100`),
         fetch(`${API_URL}/deals?limit=100`),
-        fetch(`${API_URL}/companies?limit=100`),
       ]);
+      // Accounts are paged through in full: the picker groups sub-units under
+      // their head office, which only works when every account is loaded.
+      const companyRecords = await fetchAllCompanies<Option>().catch(
+        () => [] as Option[],
+      );
       const read = async (response: Response) => {
         if (!response.ok) return [];
         const payload = (await response.json()) as { data?: Option[] };
@@ -222,7 +226,7 @@ export function MeetingsPage() {
       setContacts(await read(contactResponse));
       setDeals(await read(dealResponse));
       setCompanies(
-        (await read(companyResponse)).map((company) => ({
+        companyRecords.map((company) => ({
           ...company,
           owner:
             company.ownerName || company.owner?.name

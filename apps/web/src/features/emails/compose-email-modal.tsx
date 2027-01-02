@@ -42,6 +42,8 @@ export function composeUrl(provider: ProviderId, to: string, cc: string, subject
 }
 
 const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+// Marks the "To" choice that means the account's own email rather than a contact.
+const COMPANY_OPTION = "company";
 const nameOf = (contact: EmailContactOption) => `${contact.firstName} ${contact.lastName ?? ""}`.trim();
 
 export function ComposeEmailModal({
@@ -51,14 +53,19 @@ export function ComposeEmailModal({
   onOpened,
   onLogged,
 }: {
-  company: { id: string; name: string };
+  company: { id: string; name: string; email?: string | null };
   contacts: EmailContactOption[];
   onClose: () => void;
   onOpened: (providerLabel: string, to: string) => void;
   onLogged: () => Promise<void>;
 }) {
   const reachable = contacts.filter((contact) => contact.email && isEmail(contact.email));
-  const [contactId, setContactId] = useState(reachable[0]?.id ?? "custom");
+  // The account's own address, offered alongside the contacts so mail to a
+  // company inbox does not have to be typed in by hand every time.
+  const companyAddress = company.email && isEmail(company.email) ? company.email.trim() : "";
+  // A named contact is the better default; the company inbox only stands in
+  // when nobody on the account has an address.
+  const [contactId, setContactId] = useState(reachable[0]?.id ?? (companyAddress ? COMPANY_OPTION : "custom"));
   const [customTo, setCustomTo] = useState("");
   const [cc, setCc] = useState("");
   const [subject, setSubject] = useState("");
@@ -117,7 +124,11 @@ export function ComposeEmailModal({
   }, [busy, onClose]);
 
   const selectedContact = reachable.find((contact) => contact.id === contactId) ?? null;
-  const to = contactId === "custom" ? customTo.trim() : (selectedContact?.email ?? "").trim();
+  const to = contactId === "custom"
+    ? customTo.trim()
+    : contactId === COMPANY_OPTION
+      ? companyAddress
+      : (selectedContact?.email ?? "").trim();
   const ccList = cc.split(/[,;]/).map((item) => item.trim()).filter(Boolean);
   const fieldErrors = {
     to: !to ? "Choose who the email goes to" : !isEmail(to) ? "That does not look like an email address" : "",
@@ -333,12 +344,17 @@ export function ComposeEmailModal({
                 value={contactId}
                 onChange={(event) => setContactId(event.target.value)}
               >
-                {reachable.length ? null : <option value="" disabled>No contact on this account has an email address</option>}
+                {reachable.length || companyAddress ? null : <option value="" disabled>No contact on this account has an email address</option>}
                 {reachable.map((contact) => (
                   <option key={contact.id} value={contact.id}>
                     {nameOf(contact)} — {contact.email}
                   </option>
                 ))}
+                {companyAddress ? (
+                  <option value={COMPANY_OPTION}>
+                    {company.name} (company email) — {companyAddress}
+                  </option>
+                ) : null}
                 <option value="custom">Another address…</option>
               </select>
               {contactId === "custom" ? (

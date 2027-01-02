@@ -40,7 +40,7 @@ export function LogEmailModal({
   onClose,
   onSaved,
 }: {
-  company: { id: string; name: string };
+  company: { id: string; name: string; email?: string | null };
   contacts: EmailContactOption[];
   users?: EmailUserOption[];
   currentUserId?: string;
@@ -160,7 +160,9 @@ export function LogEmailModal({
           direction,
           status,
           activityAt: new Date(activityAt).toISOString(),
-          toAddress: selectedContact?.email || null,
+          // An email logged against the account itself still has a recipient:
+          // the company inbox, so the activity never reads "Address not recorded".
+          toAddress: selectedContact?.email || company.email?.trim() || null,
           body,
           followUp: followUpDate
             ? {

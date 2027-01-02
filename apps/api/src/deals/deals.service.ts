@@ -13,7 +13,6 @@ import { CompanyActivityService } from '../company-activity/company-activity.ser
 import {
   AccessUser,
   canAccessOwner,
-  isMasterAdmin,
   visibleOwnerIds,
 } from '../common/access-scope';
 
@@ -65,13 +64,9 @@ export class DealsService {
   }
 
   private async queryDeals(query: Record<string, string>, user: AccessUser) {
-    // Admins see every owner's deals, including other admins'. Anyone else is
-    // limited to themselves plus their reporting line.
-    const ownerIds = isMasterAdmin(user)
-      ? await this.prisma.user
-          .findMany({ select: { id: true } })
-          .then((users) => users.map(({ id }) => id))
-      : visibleOwnerIds(user);
+    // Everyone, admins included, sees exactly their own scope: themselves plus
+    // everyone below them. An admin's scope already holds every non-admin.
+    const ownerIds = visibleOwnerIds(user);
     const visibleIds = query.ownerId
       ? ownerIds.includes(query.ownerId)
         ? [query.ownerId]

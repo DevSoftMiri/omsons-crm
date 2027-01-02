@@ -6,6 +6,7 @@ import { LoginDto } from "./dto/login.dto";
 import * as bcrypt from "bcrypt";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Response } from "express";
+import { isAdminDirectoryUser } from "../common/access-scope";
 
 @Injectable()
 export class AuthService {
@@ -173,16 +174,20 @@ export class AuthService {
     const users = await this.prisma.user.findMany({
       select: {
         id: true,
+        email: true,
+        designation: true,
         managerId: true,
         roles: { select: { role: { select: { name: true } } } },
       },
     });
     const children = new Map<string, string[]>();
-    // Admins are scoped to the whole directory, other admins included, so a
-    // second admin can open and save every record rather than only the ones
-    // owned by non-admins.
+    // An admin is scoped to every non-admin in the directory. Other admins are
+    // left out on purpose: admins do not see each other's records, while each
+    // still reaches the whole organisation beneath them.
     if (roles.some((role) => role.trim().toLowerCase() === "admin"))
-      return users.filter((user) => user.id !== userId).map((user) => user.id);
+      return users
+        .filter((user) => user.id !== userId && !isAdminDirectoryUser(user))
+        .map((user) => user.id);
     for (const item of users)
       if (item.managerId)
         children.set(item.managerId, [

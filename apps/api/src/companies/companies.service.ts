@@ -11,7 +11,7 @@ export const COMPANY_LIFECYCLE_STAGES = ["Subscriber", "Lead", "Marketing Qualif
 const CLOSED_DEAL_STAGES: string[] = ["Closed Won", "Closed Lost"];
 
 const COMPANY_TRACKED_FIELDS = [
-  "name", "industry", "domainName", "website", "phone", "city", "state", "postalCode", "country",
+  "name", "industry", "domainName", "website", "phone", "email", "city", "state", "postalCode", "country",
   "numberOfEmployees", "timeZone", "description", "linkedinCompanyPage", "accountSource", "gstNumber",
   "billingStreet", "billingCity", "billingState", "billingPostalCode", "billingCountry",
   "shippingStreet", "shippingCity", "shippingState", "shippingPostalCode", "shippingCountry", "shippingSameAsBilling",
@@ -19,6 +19,18 @@ const COMPANY_TRACKED_FIELDS = [
   "annualRevenue", "customerSince", "targetAccount", "idealCustomerProfileTier",
   "numberOfBlockers", "numberOfBuyingRoleContacts", "numberOfDecisionMakers", "customFields"
 ] as const;
+
+// One address, no spaces, a dot-separated domain with a 2+ letter TLD: the
+// strictest shape that still accepts every address people actually type.
+const EMAIL_PATTERN = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
+// Trims and lower-cases the address; "" clears it. Throws on anything that is
+// not a single valid address so bad data never reaches the database.
+const normalizeEmail = (value: string | undefined, label: string) => {
+  const email = String(value ?? "").trim().toLowerCase();
+  if (!email) return null;
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) throw new BadRequestException(`${label} must be a valid email address`);
+  return email;
+};
 
 const actorLabel = (user?: AccessUser) => user?.email ?? user?.sub ?? "System";
 
@@ -71,7 +83,7 @@ export class CompaniesService {
     const normalizedCustomFields = customFields && typeof customFields === "object" && !Array.isArray(customFields)
       ? Object.fromEntries(Object.entries(customFields).map(([key, value]) => [key.trim(), value == null ? "" : String(value)]).filter(([key]) => key))
       : {};
-    return { ...scalarFields, ...(dto.name !== undefined ? { name: dto.name.trim() } : {}), regions, customFields: normalizedCustomFields as Prisma.InputJsonObject, parentCompanyId: dto.parentCompanyId || null, annualRevenue: dto.annualRevenue == null ? null : Number(dto.annualRevenue), customerSince: dto.customerSince ? new Date(dto.customerSince) : null, numberOfBlockers: Number(dto.numberOfBlockers ?? 0), numberOfBuyingRoleContacts: Number(dto.numberOfBuyingRoleContacts ?? 0), numberOfDecisionMakers: Number(dto.numberOfDecisionMakers ?? 0) };
+    return { ...scalarFields, ...(dto.name !== undefined ? { name: dto.name.trim() } : {}), ...(dto.email !== undefined ? { email: normalizeEmail(dto.email, "Company email") } : {}), regions, customFields: normalizedCustomFields as Prisma.InputJsonObject, parentCompanyId: dto.parentCompanyId || null, annualRevenue: dto.annualRevenue == null ? null : Number(dto.annualRevenue), customerSince: dto.customerSince ? new Date(dto.customerSince) : null, numberOfBlockers: Number(dto.numberOfBlockers ?? 0), numberOfBuyingRoleContacts: Number(dto.numberOfBuyingRoleContacts ?? 0), numberOfDecisionMakers: Number(dto.numberOfDecisionMakers ?? 0) };
   }
 
   private async validateParent(id: string | undefined, parentCompanyId: string | null) {
@@ -84,7 +96,7 @@ export class CompaniesService {
 
   // Every field the accounts table and board read for one row.
   private listSelect = {
-    id: true, accountNumber: true, name: true, industry: true, website: true, phone: true,
+    id: true, accountNumber: true, name: true, industry: true, website: true, phone: true, email: true,
     city: true, state: true, country: true, regions: true,
     customerType: true, companySize: true, annualRevenue: true, customerSince: true,
     parentCompanyId: true, ownerId: true, ownerName: true, createdById: true, lifecycleStage: true, marketType: true, isArchived: true,

@@ -6,13 +6,15 @@ import { useAuth } from "@/features/auth/auth-provider";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 const DESIGNATIONS = ["Admin", "NSM", "RSM", "ASM", "SM", "Staff"];
+// Mirrors validateManager in the API's users.service.ts. Staff is the bottom
+// of the ladder and may report to any level above it.
 const MANAGER_LEVELS: Record<string, string[]> = {
   Admin: [],
   NSM: ["Admin"],
   RSM: ["NSM"],
   ASM: ["RSM"],
   SM: ["ASM", "RSM"],
-  Staff: [],
+  Staff: ["SM", "ASM", "RSM", "NSM", "Admin"],
 };
 function normalizeDesignation(value?: string | null) {
   const key = String(value ?? "Staff")

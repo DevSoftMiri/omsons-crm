@@ -1,5 +1,6 @@
 ﻿/* eslint-disable no-irregular-whitespace */
 "use client";
+import { fetchAllCompanies } from "@/lib/companies";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { RecordDetailHeader } from "@/components/ui/crm-page-template";
@@ -88,7 +89,7 @@ type CompanyTask = { id: string; title: string; companyId: string; status?: "TOD
 type EmailAttachment = { id: string; filename: string; mimeType: string; size: number; inline?: boolean };
 type CompanyEmail = { id: string; contactId?: string | null; subject: string; direction: string; status: string; activityAt: string; toAddress?: string | null; fromAddress?: string | null; body?: string | null; bodyHtml?: string | null; errorMessage?: string | null; attachments?: EmailAttachment[]; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null; actor?: { id: string; name?: string | null; email?: string | null } | null };
 type CompanyCall = { id: string; contactId?: string | null; outcome: string; direction: string; activityAt: string; notes?: string | null; contact?: { id: string; firstName: string; lastName?: string | null; email?: string | null } | null };
-type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; isArchived?: boolean; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
+type CompanyRecord = { id: string; accountNumber?: number | null; name: string; website?: string | null; phone?: string | null; email?: string | null; regions: string[]; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; numberOfEmployees?: number | null; annualRevenue?: number | string | null; timeZone?: string | null; description?: string | null; linkedinCompanyPage?: string | null; accountSource?: string | null; gstNumber?: string | null; billingStreet?: string | null; billingCity?: string | null; billingState?: string | null; billingPostalCode?: string | null; billingCountry?: string | null; shippingStreet?: string | null; shippingCity?: string | null; shippingState?: string | null; shippingPostalCode?: string | null; shippingCountry?: string | null; shippingSameAsBilling?: boolean; industry?: string | null; customerType?: string | null; marketType?: string | null; lifecycleStage?: string | null; leadStatus?: string | null; ownerId?: string | null; ownerName?: string | null; owner?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null; lastModifiedBy?: { id: string; name: string } | null; createdAt?: string; updatedAt?: string; contacts: CompanyContact[]; deals: CompanyDeal[]; parentCompanyId: string | null; parentCompany?: { id: string; name: string } | null; isArchived?: boolean; subCompanies: Array<{ id: string; name: string; regions: string[] }> };
 
 const _info = [
   ["Account owner", "No owner", UserRound],
@@ -160,10 +161,9 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
     setMeetingsError("");
     let detail = await fetch(`${API_URL}/companies/${companyId}`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
     if (!detail.ok) {
-      const response = await fetch(`${API_URL}/companies?limit=100`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" });
-      if (!response.ok) throw new Error("Unable to load accounts from the production API");
-      const result = await response.json() as { data: CompanyRecord[] };
-      const records = result.data ?? [];
+      // Every account: the fallback matches on name, so a truncated list would
+      // make accounts past the first page look missing.
+      const records = await fetchAllCompanies<CompanyRecord>();
       setCompanies(records);
       const normalized = companyId.toLowerCase().replace(/-/g, " ");
       const match = records.find((record) => record.id === companyId || record.name.toLowerCase() === normalized || record.name.toLowerCase().replace(/\s+/g, "-") === companyId.toLowerCase());
@@ -240,11 +240,11 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
   // blocking the account itself.
   useEffect(() => {
     let active = true;
-    void fetch(`${API_URL}/companies?limit=200`, { headers: createHeaders(createIdempotencyKey()), cache: "no-store" })
-      .then(async (response) => response.ok ? await response.json() as { data?: CompanyRecord[] } | CompanyRecord[] : null)
-      .then((payload) => {
-        if (!active || !payload) return;
-        const records = Array.isArray(payload) ? payload : payload.data ?? [];
+    // Paged through in full: the API returns at most 100 accounts per request,
+    // which hid later head offices from the linking picker.
+    void fetchAllCompanies<CompanyRecord>()
+      .then((records) => {
+        if (!active) return;
         setCompanies(records);
       })
       .catch(() => undefined);
@@ -391,7 +391,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
       ) : null}
       {emailModalOpen && company ? (
         <LogEmailModal
-          company={{ id: company.id, name: company.name }}
+          company={{ id: company.id, name: company.name, email: company.email }}
           contacts={(company.contacts ?? []) as EmailContactOption[]}
           users={users}
           currentUserId={user?.id}
@@ -405,7 +405,7 @@ export function CompanyDetailPage({ companyId = "seed-main-company" }: { company
       ) : null}
       {composeOpen && company ? (
         <ComposeEmailModal
-          company={{ id: company.id, name: company.name }}
+          company={{ id: company.id, name: company.name, email: company.email }}
           contacts={(company.contacts ?? []) as EmailContactOption[]}
           onClose={() => setComposeOpen(false)}
           onOpened={(providerLabel, to) => showToast(`Draft to ${to} opened in ${providerLabel}.`)}
@@ -619,21 +619,7 @@ function CompanyCreateDealModal({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      fetch(`${API_URL}/companies?limit=100`, {
-        headers: createHeaders(createIdempotencyKey()),
-        cache: "no-store",
-      }).then(async (response) => {
-        const payload = await response.json().catch(() => null) as
-          | { data?: CompanyRecord[] }
-          | CompanyRecord[]
-          | null;
-        if (!response.ok) throw new Error("Unable to load companies");
-        return Array.isArray(payload)
-          ? payload
-          : Array.isArray(payload?.data)
-            ? payload.data
-            : [];
-      }),
+      fetchAllCompanies<CompanyRecord>(),
       fetch(`${API_URL}/pipelines`, {
         headers: createHeaders(createIdempotencyKey()),
         cache: "no-store",
@@ -1723,7 +1709,7 @@ function CompanyInformationPanel({ company, users, onRefresh, onExpandedChange }
   const filteredIndustries = industryOptions.filter((industry) => industry.toLocaleLowerCase().includes(industrySearch.trim().toLocaleLowerCase()));
   const lifecycleStages = ["Subscriber", "Lead", "Marketing Qualified Lead", "Sales Qualified Lead", "Opportunity", "Customer", "Evangelist", "Other"];
   const additionalTextFields = [
-    ["Account source", company?.accountSource, BriefcaseBusiness], ["Market type", company?.marketType, Building2], ["Company website", company?.website, ExternalLink], ["Phone number", company?.phone, Phone], ["GST number", company?.gstNumber, Building2], ["LinkedIn company page", company?.linkedinCompanyPage, ExternalLink],
+    ["Account source", company?.accountSource, BriefcaseBusiness], ["Market type", company?.marketType, Building2], ["Company website", company?.website, ExternalLink], ["Phone number", company?.phone, Phone], ["Company email", company?.email, Mail], ["GST number", company?.gstNumber, Building2], ["LinkedIn company page", company?.linkedinCompanyPage, ExternalLink],
     ["Billing street / address", company?.billingStreet, MapPin], ["Billing city", company?.billingCity, MapPin], ["Billing state / province", company?.billingState, MapPin], ["Billing ZIP / postal code", company?.billingPostalCode, MapPin], ["Billing country", company?.billingCountry, MapPin],
     ["Shipping street / address", company?.shippingStreet, MapPin], ["Shipping city", company?.shippingCity, MapPin], ["Shipping state / province", company?.shippingState, MapPin], ["Shipping ZIP / postal code", company?.shippingPostalCode, MapPin], ["Shipping country", company?.shippingCountry, MapPin],
     ["Shipping same as billing", company?.shippingSameAsBilling ? "Yes" : "No", MapPin], ["Number of employees", company?.numberOfEmployees, UsersRound], ["Annual revenue", company?.annualRevenue, Target], ["Time zone", company?.timeZone, CalendarDays]
@@ -1881,7 +1867,7 @@ const activityFieldLabels: Record<string, string> = {
   ownerId: "Owner", assigneeId: "Assignee", companyId: "Account", contactId: "Contact", parentCompanyId: "Parent account",
   dueAt: "Due date", closeDate: "Close date", expectedCloseDate: "Expected close date", reminderAt: "Reminder", activityAt: "Date",
   lifecycleStage: "Lifecycle stage", leadStatus: "Lead status", taskType: "Task type", numberOfEmployees: "Employees",
-  annualRevenue: "Annual revenue", linkedinCompanyPage: "LinkedIn page", gstNumber: "GST number"
+  annualRevenue: "Annual revenue", linkedinCompanyPage: "LinkedIn page", gstNumber: "GST number", email: "Company email"
 };
 const activityFieldLabel = (field: string, fallback?: string) => activityFieldLabels[field]
   ?? (fallback && fallback !== field ? fallback : field.replace(/([A-Z])/g, " $1").replace(/^./, (character) => character.toUpperCase()).trim());

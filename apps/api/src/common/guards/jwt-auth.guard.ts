@@ -9,7 +9,7 @@ import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { PrismaService } from "../../prisma/prisma.service";
-import { isMasterAdmin } from "../access-scope";
+import { isAdminDirectoryUser, isMasterAdmin } from "../access-scope";
 
 type GuardUser = {
   id: string;
@@ -126,8 +126,16 @@ export class JwtAuthGuard implements CanActivate {
           email: payload.email,
           roles,
         });
+      // An admin reaches every non-admin in the directory, and no other admin:
+      // one admin's own records stay private to them. Everyone else starts
+      // empty and collects their reporting line below.
       const scopeIds: string[] = masterAdmin
-        ? users.filter((user) => user.id !== payload.sub).map((user) => user.id)
+        ? users
+            .filter(
+              (user) =>
+                user.id !== payload.sub && !isAdminDirectoryUser(user),
+            )
+            .map((user) => user.id)
         : [];
       const queue = isAdmin ? [] : [...(children.get(payload.sub) ?? [])];
       while (queue.length) {
